@@ -166,11 +166,13 @@ class TurnFacadeMixin:
                 persistence=agent_interface(self),
             )
 
-            # Use the builder's turn label, not skill/memory write provenance. An ordinary turn
-            # masks any inherited fork context, while a fork worker already owns its binding.
-            with (bind_detached_fork_origin(getattr(self, "_turn_origin", None) or ""),
-                  bind_subagent_parent(self), scoped_runtime_main({}), track_in_interrupt_scope(self),
-                  bind_session_data_use(data_use_requirement(conversation_history))):
+            # Keep the ContextVar scope local (agent tokens may be observed from another thread).
+            # A host that owns this thread (Hermes Console) may cancel the turn cross-thread.
+            from tools.terminal_tool import logical_environment_turn
+            with (
+                bind_subagent_parent(self), scoped_runtime_main({}),
+                logical_environment_turn(effective_task_id), track_in_interrupt_scope(self),
+            ):
                 try:
                     if lease is not None:
                         lease.start()
