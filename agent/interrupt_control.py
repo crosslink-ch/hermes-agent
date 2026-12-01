@@ -411,10 +411,14 @@ class InterruptControlMixin:
         """The turn finalizer's drain: return and clear the ticketless steers (they become the next user
         turn) and keep each ticketed one buffered. A transfer is never a follow-up a restart may discard:
         settlement withdraws it and its admission goes back to its own queue place."""
+        return "\n".join(self._take_leftover_steer_parts()) or None
+
+    def _take_leftover_steer_parts(self) -> list[str]:
+        """Keep message boundaries so the gateway can transfer just the unconsumed folds."""
         with _ic_lock(self, "_pending_steer_lock"):
             parts = _steer_parts(self)
             _set_steer_parts(self, [part for part in parts if part[0] is not None])
-        return "\n".join(text for ticket, text in parts if ticket is None) or None
+        return [text for ticket, text in parts if ticket is None]
 
     def withdraw_steer(self, ticket) -> bool:
         """Settle one ``steer(text, ticket=...)`` by identity (the gateway's transfer of a queued prompt):

@@ -617,6 +617,8 @@ class TheChatAdapter(
         }
 
     async def on_processing_start(self, event: MessageEvent) -> None:
+        if getattr(event, "_folded", False):
+            return  # an inline busy acknowledgement is not another execution
         event_key = str(event.message_id or "")
         context = self._event_contexts.get(event_key)
         if context is None:
@@ -644,6 +646,25 @@ class TheChatAdapter(
             # Startup only admitted the message. Keep its invocation/prompt routing until
             # the replayed turn finishes; a silent completion here rejects later unlock cards.
             return
+        if getattr(event, "_folded", False):
+            return  # only the carrying event owns this context now
+        await self._complete_event_tree(event, outcome)
+
+    async def _complete_event_tree(self, event: MessageEvent, outcome: ProcessingOutcome) -> None:
+        await self._complete_invocation(event, outcome)
+        for absorbed in getattr(event, "absorbed_events", ()):
+            await self._complete_event_tree(absorbed, absorbed._folded_outcome or outcome)
+
+    completes_folded_inputs = True
+
+    @staticmethod
+    def _completion_reason(context, event):
+        # Even an interim busy ack marks its context delivered; a fold did not get its own answer.
+        if getattr(event, "_folded", False):
+            return "Hermes gateway completed (message folded into another turn)"
+        return "Hermes gateway completed" if context.get("delivered") else "Hermes gateway completed without a chat response"
+
+    async def _complete_invocation(self, event: MessageEvent, outcome: ProcessingOutcome) -> None:
         context = self._event_contexts.pop(str(event.message_id or ""), None)
         if not context:
             return
@@ -681,11 +702,7 @@ class TheChatAdapter(
                 )
         elif outcome == ProcessingOutcome.SUCCESS:
             try:
-                payload = {
-                    "reason": "Hermes gateway completed"
-                    if context.get("delivered")
-                    else "Hermes gateway completed without a chat response"
-                }
+                payload = {"reason": self._completion_reason(context, event)}
                 await self._client.post(
                     f"/hermes-platform/invocations/{context['invocation_id']}/completed",
                     json=payload,

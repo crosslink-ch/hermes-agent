@@ -138,6 +138,12 @@ class MessageEvent:
     # display data only, never a path. Appended for positional compat.
     media_filenames: list[str] = field(default_factory=list)
 
+    # Process-local processing obligations. Keep the tree: a folded burst can itself carry inputs.
+    absorbed_events: list["MessageEvent"] = field(default_factory=list, repr=False, compare=False, kw_only=True)
+    _folded: bool = field(default=False, init=False, repr=False, compare=False)
+    _folded_outcome: Optional[ProcessingOutcome] = field(default=None, init=False, repr=False, compare=False)
+    _steer_input: Optional[str] = field(default=None, init=False, repr=False, compare=False)
+
     # Process-local admission receipt, never routing metadata or execution acknowledgement.
     _gateway_accepted: bool = field(default=False, init=False, repr=False, compare=False)
     # Set when ``admit_internal_event`` hands its producer a receipt before any drain began. The
@@ -165,6 +171,8 @@ class MessageEvent:
         """One turn now carries *other*'s input too. A turn merged from two senders has no single
         actor: ``user_id`` "" exports none, so a narrowed approval binds to approvers and admins only
         instead of to the first sender while it carries the second sender's text."""
+        self.absorbed_events.append(other)
+        other._folded = True
         self.absorb_reply_expected(other)
         if self.sender_id() != other.sender_id():
             self.user_id = self.user_name = ""

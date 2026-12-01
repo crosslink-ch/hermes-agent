@@ -25,6 +25,8 @@ def _followup_processing_hooks_apply(adapter, event: MessageEvent | None) -> boo
     if adapter is None or event is None:
         return False
     if not (getattr(event, "message_id", None) or getattr(event, "raw_message", None)):
+        if getattr(adapter, 'completes_folded_inputs', False) is True and event.absorbed_events:
+            return True  # a synthetic carry-over with real processing obligations
         return False
     start_hook = getattr(type(adapter), "on_processing_start", None)
     return start_hook is not None and start_hook is not BasePlatformAdapter.on_processing_start
@@ -48,6 +50,20 @@ def _followup_cancel_outcome(adapter) -> ProcessingOutcome:
         return ProcessingOutcome.CANCELLED if current in expected else ProcessingOutcome.FAILURE
     except TypeError:
         return ProcessingOutcome.FAILURE
+
+
+def note_folded_result(runner, adapter, session_key, result):
+    """A delivered error notice is a successful send, not successful model work. Record the
+    physical turn's verdict before recursion can replace it with a later turn's result."""
+    if getattr(adapter, 'completes_folded_inputs', False) is not True:
+        return
+    event = runner._session_state(session_key).turn.running_event()
+    if event is not None and event.absorbed_events:
+        from gateway.session_producer_lifecycle import _executed_outcome
+        outcome = _executed_outcome({'result': result})
+        for folded in event.absorbed_events:
+            # A successful model turn still owes delivery; keep the adapter hook's verdict.
+            folded._folded_outcome = None if outcome is ProcessingOutcome.SUCCESS else outcome
 
 
 async def _run_followup_processing_hook(adapter, event: MessageEvent | None, hook_name: str, *args) -> None:
