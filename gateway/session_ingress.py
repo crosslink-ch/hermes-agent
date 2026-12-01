@@ -438,6 +438,11 @@ async def _admission_scope(authority, ref, home, row, event, captured):
     """The execution scope, inside the adapter lifecycle the executor owns for a producer-admitted
     turn (``session_producer_lifecycle``; a no-op for every other admission)."""
     from agent.runtime_scope import bind_turn, claim_fence
+    # The adapter can complete the original input while the turn folds messages onto the
+    # restored one. Share only processing obligations, never replay a live event as input.
+    original = getattr(authority, 'native_events', {}).pop(row['admission_id'], None)
+    if original is not None:
+        event.absorbed_events = original.absorbed_events
     async with producer_turn(authority, row, event, captured):
         with await _execution_scope(authority, home), bind_turn(ref.session_id, row['admission_id'], claim_fence(row)):
             yield

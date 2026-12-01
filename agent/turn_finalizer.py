@@ -38,6 +38,20 @@ _SESSION_TOKEN_KEYS = (
 _SESSION_COST_KEYS = ("estimated_cost_usd", "cost_status", "cost_source")
 
 
+def _record_leftover_steer(agent, result):
+    take_parts = getattr(type(agent), '_take_leftover_steer_parts', None)
+    if take_parts is None:
+        text = (getattr(agent, '_drain_leftover_steer', None) or agent._drain_pending_steer)()
+        if text:
+            result['pending_steer'] = text
+        return
+    parts = take_parts(agent)
+    if parts:
+        result['pending_steer'] = '\n'.join(parts)
+        if len(parts) > 1:
+            result['pending_steer_parts'] = parts
+
+
 def _assistant_row_missing_visible_text(msg: dict) -> bool:
     """True when an assistant row has no visible text (blank final or tool-only)."""
     if not isinstance(msg, dict) or msg.get("role") != "assistant":
@@ -875,9 +889,7 @@ def finalize_turn(
     # A /steer landing after the final assistant turn has no tool batch to drain into;
     # hand it back so it becomes the next user turn instead of being lost. A gateway transfer
     # (ticketed) stays buffered: the claim's settlement returns it to its own queue place.
-    _leftover_steer = (getattr(agent, "_drain_leftover_steer", None) or agent._drain_pending_steer)()
-    if _leftover_steer:
-        result["pending_steer"] = _leftover_steer
+    _record_leftover_steer(agent, result)
     agent._response_was_previewed = False
     agent._reused_response_text = None
     if interrupted and agent._interrupt_message:

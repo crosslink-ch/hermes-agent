@@ -147,7 +147,10 @@ class SessionAuthority:
         self.sessions = {}
         self.waiters = {}
         self.events = {}
+        from weakref import WeakValueDictionary
         self.native_waiters = set()
+        # Link the live adapter lifecycle to the replay, never retain abandoned inputs.
+        self.native_events = WeakValueDictionary()
         self.pending_results = {}
         # Replies of recovered no-waiter turns, sent only once their terminal outcome commits.
         self.pending_deliveries = {}
@@ -653,6 +656,7 @@ class SessionAuthority:
             event._gateway_accepted = True
             if row['status'] == 'queued' and (committed := getattr(event, '_on_commit', None)) is not None:
                 committed()  # a queued slash command's ack follows its commit (``_queue_command_turn``)
+            self.native_events.setdefault(row['admission_id'], event)
             mark_producer_admission(self, event, row)
         self._publish_pending(ref)
         return self._receipt(row)
