@@ -3,7 +3,7 @@
 The fork keeps the todo snapshot out of user turns (``agent/compression_todo.py``): it rides an
 assistant-role internal note placed before the latest user turn, so the user's own content is
 never rewritten and a summary handoff keeps its prefix. These drive the real
-``_compress_context`` path against a real SessionDB, like the rotation-state suite whose
+``_compress_context`` path against a real persistence handle, like the rotation-state suite whose
 builders they share.
 """
 
@@ -13,8 +13,10 @@ import itertools
 from pathlib import Path
 
 import tests.agent.test_compression_rotation_state as _rotation
-from hermes_state import SessionDB
 from tests.agent.test_compression_rotation_state import _build_agent_with_db, _msgs, _todo_notes
+from tests.fixtures.storage_read import transcript_rows
+from tests.fixtures.storage_seed import seed_session
+from tests.gateway.fixtures.storage_handles import close_storage_handles, storage_handle
 
 _agent_with_todo = _rotation.TestTodoSnapshotScaffoldingTails._agent_with_todo
 
@@ -25,9 +27,9 @@ class TestTodoSnapshotInternalNote:
     def test_multimodal_tail_is_unchanged_when_internal_note_is_inserted(
         self, tmp_path: Path
     ):
-        db = SessionDB(db_path=tmp_path / "state.db")
+        db = storage_handle(tmp_path)
         parent = "PARENT_TODO_MULTIMODAL_ROTATION"
-        db.create_session(parent, source="cli")
+        seed_session(db, parent, "cli")
         agent = _build_agent_with_db(db, parent, platform="cli")
 
         original_parts = [
@@ -86,9 +88,9 @@ class TestTodoSnapshotInternalNote:
 
 
     def test_snapshot_note_is_persisted_in_place(self, tmp_path: Path):
-        db = SessionDB(db_path=tmp_path / "state.db")
+        db = storage_handle(tmp_path)
         parent = "PARENT_TODO_INPLACE"
-        db.create_session(parent, source="cli")
+        seed_session(db, parent, "cli")
         agent = _build_agent_with_db(db, parent, platform="cli")
         agent.compression_in_place = True
         agent.context_compressor.compress.return_value = [
@@ -105,7 +107,7 @@ class TestTodoSnapshotInternalNote:
 
         agent._compress_context(_msgs(), "sys", approx_tokens=120_000)
 
-        db_msgs = db.get_messages(agent.session_id)
+        db_msgs = transcript_rows(db, agent.session_id)
         last_user = [message for message in db_msgs if message["role"] == "user"][-1]
         assert last_user["content"] == "last user msg"
         notes = _todo_notes(db_msgs)
@@ -123,7 +125,7 @@ class TestTodoSnapshotScaffoldingTails:
         from agent.context_compressor import SUMMARY_PREFIX, ContextCompressor
 
         summary_as_user = f"{SUMMARY_PREFIX}\nzero-user summary body"
-        db = SessionDB(db_path=tmp_path / "state.db")
+        db = storage_handle(tmp_path)
         agent = _agent_with_todo(
             db,
             "PARENT_TODO_SUMMARY_TAIL",
@@ -167,7 +169,7 @@ class TestTodoSnapshotScaffoldingTails:
         from tools.todo_tool import TODO_INJECTION_HEADER
 
         stale = f"{TODO_INJECTION_HEADER}\n- [ ] t0. old finished task (pending)"
-        db = SessionDB(db_path=tmp_path / "state.db")
+        db = storage_handle(tmp_path)
         agent = _agent_with_todo(
             db,
             "PARENT_TODO_STALE_ROW",
