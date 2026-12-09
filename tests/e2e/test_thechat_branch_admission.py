@@ -15,7 +15,6 @@ from gateway.session_authority import initialize_session_authority
 from tests.e2e.test_gateway_core_session_flows import (
     dispatch,
     make_runner_and_adapter,
-    session_db_call,
     transcript_contents,
 )
 
@@ -73,10 +72,10 @@ async def test_thechat_branch_intent_applies_through_session_authority_admission
 
         child_entry = runner.session_store.get_session_for_source(branch_event.source)
         assert child_entry is not None and child_entry.session_id != parent_entry.session_id
-        child_row = await session_db_call(runner, "get_session", child_entry.session_id)
-        assert child_row["parent_session_id"] == parent_entry.session_id
-        assert child_row["thread_id"] == "branch-thread"
-        assert await session_db_call(runner, "get_session_title", child_entry.session_id) == "Child Branch"
+        child_row = await runner.persistence.aio.sessions.get(child_entry.session_id)
+        assert child_row.parent_session_id == parent_entry.session_id
+        assert child_row.thread_id == "branch-thread"
+        assert await runner.persistence.aio.sessions.get_title(child_entry.session_id) == "Child Branch"
 
         # TheChat keeps sending the branch marker on every message of the thread; it is applied once.
         second_event = thechat_event(
@@ -91,4 +90,4 @@ async def test_thechat_branch_intent_applies_through_session_authority_admission
         assert ("user", "child second message") in child_transcript
         assert ("user", "child first message") not in transcript_contents(runner, parent_entry.session_id)
     finally:
-        authority.db.close()
+        authority.persistence.close()

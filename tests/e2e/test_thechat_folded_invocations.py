@@ -79,7 +79,7 @@ async def conversation(monkeypatch, mode):
         for release in turns.releases:
             release.set()
         await wait_for_adapter_idle(adapter, timeout=15)
-        authority.db.close()
+        authority.persistence.close()
 
 
 def terminals(client, name):

@@ -112,22 +112,14 @@ async def test_thechat_ignores_non_current_session_intent_shapes():
 
 
 @pytest.mark.asyncio
-async def test_thechat_branch_resolves_parent_from_current_source_thread_contract():
+async def test_thechat_branch_resolves_parent_from_current_source_thread_contract(tmp_path):
     runner = object.__new__(GatewayRunner)
-    created = {}
-    appended = []
-    titled = {}
+    from persistence_assembly import open_persistence, profile_scope
+    from persistence.conversation.messages import ConversationRequest
+    from tests.fixtures.storage_seed import seed_session
 
-    runner._session_db = SimpleNamespace(
-        resolve_resume_session_id=lambda session_id: session_id,
-        get_session=lambda session_id: {"id": session_id},
-        get_session_title=lambda session_id: "Original",
-        get_next_title_in_lineage=lambda title: f"{title} #2",
-        create_session=lambda **kwargs: created.update(kwargs),
-        append_message=lambda **kwargs: appended.append(kwargs),
-        set_session_title=lambda session_id, title: titled.update({session_id: title}),
-        _session_lineage_root_to_tip=lambda session_id: ["parent-thread-session", session_id],
-    )
+    db = open_persistence(profile_scope(home=tmp_path))
+    seed_session(db, "parent-thread-session", "thechat", title="Original")
     runner.config = {}
     parent_sources = []
 
@@ -143,6 +135,7 @@ async def test_thechat_branch_resolves_parent_from_current_source_thread_contrac
 
     materialized = []
     runner.session_store = SimpleNamespace(
+        persistence=db,
         # A new branch thread has no route until the branch materializes it.
         lookup_by_session_key=lambda session_key: None,
         get_or_create_session=lambda source: materialized.append(source.thread_id),
@@ -172,15 +165,17 @@ async def test_thechat_branch_resolves_parent_from_current_source_thread_contrac
             },
         },
     )
-    result = await runner._prepare_thechat_branch_route(event, source)
-
-    assert parent_sources[0].thread_id == "source-thread"
-    assert materialized == ["branch-thread"]
-    assert created["parent_session_id"] == "parent-thread-session"
-    assert created["model_config"] == {"_branched_from": "parent-thread-session"}
-    assert created["session_id"] == result.session_id
-    assert appended[0]["session_id"] == result.session_id
-    assert titled[result.session_id] == "Alternative"
+    try:
+        result = await runner._prepare_thechat_branch_route(event, source)
+        assert parent_sources[0].thread_id == "source-thread"
+        assert materialized == ["branch-thread"]
+        child = await db.aio.sessions.get(result.session_id)
+        assert child.parent_session_id == child.branched_from == "parent-thread-session"
+        assert child.title == "Alternative"
+        rows = await db.aio.messages.read_conversation(result.session_id, ConversationRequest())
+        assert [(row.role, row.content) for row in rows] == [("user", "hello")]
+    finally:
+        db.close()
     assert result.session_key == "branch-thread-key"
     assert not hasattr(event, "hermes_session")
 
