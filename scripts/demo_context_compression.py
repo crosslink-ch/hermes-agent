@@ -35,7 +35,7 @@ if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
 from agent.context_compressor import ContextCompressor, SUMMARY_PREFIX
-from agent.conversation_compression import _inject_todo_snapshot_internal_note
+from agent.compression_todo import _inject_todo_snapshot_internal_note
 
 
 TODO_SNAPSHOT = (
@@ -137,15 +137,15 @@ def build_demo_history() -> list[dict[str, Any]]:
 
 def make_demo_compressor() -> ContextCompressor:
     """Create a compressor without consulting live model metadata."""
-    with patch("agent.context_compressor.get_model_context_length", return_value=64_000):
-        return ContextCompressor(
-            model="demo-model-no-api-call",
-            threshold_percent=0.50,
-            protect_first_n=1,
-            protect_last_n=3,
-            summary_target_ratio=0.20,
-            quiet_mode=True,
-        )
+    return ContextCompressor(
+        model="demo-model-no-api-call",
+        config_context_length=64_000,
+        threshold_percent=0.50,
+        protect_first_n=1,
+        protect_last_n=3,
+        summary_target_ratio=0.20,
+        quiet_mode=True,
+    )
 
 
 def _text_content(content: Any) -> str:
@@ -268,7 +268,9 @@ def run_compaction_demo() -> dict[str, Any]:
     compressor = make_demo_compressor()
     captured_turns: list[dict[str, Any]] = []
 
-    def fake_generate_summary(turns_to_summarize: list[dict[str, Any]], focus_topic: str | None = None) -> str:
+    def fake_generate_summary(
+        turns_to_summarize: list[dict[str, Any]], focus_topic: str | None = None, **_options: Any,
+    ) -> str:
         captured_turns[:] = list(turns_to_summarize)
         return build_deterministic_summary(compressor, captured_turns, focus_topic)
 
@@ -317,7 +319,7 @@ def render_report(*, full: bool = False) -> str:
         "",
         "## Code paths exercised",
         "- `agent.context_compressor.ContextCompressor.compress(...)`",
-        "- `agent.conversation_compression._inject_todo_snapshot_internal_note(...)`",
+        "- `agent.compression_todo._inject_todo_snapshot_internal_note(...)`",
         "",
         "## Safety check: latest user recency anchor",
         f"- Latest real user before compaction: `{demo['latest_user_before']}`",
