@@ -211,23 +211,12 @@ class TestPlatformHasBotCredential:
     def test_non_token_platform_always_true(self):
         from gateway.run import _platform_has_bot_credential
 
-        # SMS / webhook-style platforms are not gated by PlatformConfig.token.
-        # Use a platform that exists but is outside the token set when possible.
-        for plat in Platform:
-            if plat in {
-                Platform.TELEGRAM,
-                Platform.DISCORD,
-                Platform.SLACK,
-                Platform.MATTERMOST,
-                Platform.MATRIX,
-                Platform.WEIXIN,
-                Platform.THECHAT,
-            }:
-                continue
+        # Port-binding HTTP adapters have no bot token. Do not infer which
+        # platforms use tokens from the list of installed platform plugins.
+        for platform in (Platform.WEBHOOK, Platform.API_SERVER):
             assert _platform_has_bot_credential(
-                plat, PlatformConfig(enabled=True, token=None)
+                platform, PlatformConfig(enabled=True, token=None)
             ) is True
-            break
 
 
 class TestPrimaryStartupSkipsEmptyTokenUnderMultiplex:

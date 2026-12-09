@@ -1,4 +1,4 @@
-"""Exact opt-in dotenv values without changing unmarked legacy scoped files."""
+"""Exact opt-in dotenv values and profile isolation with shared dotenv decoding."""
 import json
 import os
 import subprocess
@@ -11,18 +11,19 @@ from gateway.run import _profile_runtime_scope
 from hermes_cli.config import load_env, save_env_value_secure
 
 
-def test_unmarked_assignments_keep_legacy_scope_semantics_across_profiles(tmp_path):
+def test_unmarked_assignments_use_shared_dotenv_decoding_across_profiles(tmp_path):
     homes = [tmp_path / "A", tmp_path / "B"]
     expected = {
-        "PASSWORD": r"literal\new\return",
+        "PASSWORD": "literal\new\return",
         "SINGLE": r"literal\n",
-        "COMMENT": r"literal\n",
-        "EMBEDDED": r"literal\n # hermes:exact:v1",
+        "COMMENT": "literal\n",
+        "EMBEDDED": "literal\n # hermes:exact:v1",
         "ESCAPED": r"literal\n\r" + '"',
     }
     for home in homes:
         home.mkdir()
         (home / ".env").write_text(
+            f'PROFILE_SENTINEL={home.name}\n'
             'PASSWORD="literal\\new\\return"\n'
             "SINGLE='literal\\n'\n"
             'COMMENT="literal\\n" # ordinary comment\n'
@@ -33,8 +34,9 @@ def test_unmarked_assignments_keep_legacy_scope_semantics_across_profiles(tmp_pa
     try:
         for home in (homes[0], homes[1], homes[0]):
             with _profile_runtime_scope(home):
-                assert load_env() == load_env_file(home / ".env") == expected
-                assert {name: get_secret(name) for name in expected} == expected
+                scoped = {**expected, "PROFILE_SENTINEL": home.name}
+                assert load_env() == load_env_file(home / ".env") == scoped
+                assert {name: get_secret(name) for name in scoped} == scoped
     finally:
         set_multiplex_active(previous)
 
