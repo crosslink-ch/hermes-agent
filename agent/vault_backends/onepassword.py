@@ -95,8 +95,9 @@ class OnePasswordLoginBackend(LoginBackend):
         token = None if self._service_token else _unlock.get_session_token(self.name)
         if not self._service_token and not token:
             raise UnlockRequired(self)
+        cmd = [str(self._op()), *args]
         try:
-            proc = run_cli([str(self._op()), *args], env=self._env(token), timeout=_TIMEOUT, label="op",
+            proc = run_cli(cmd, env=self._env(token), timeout=_TIMEOUT, label="op",
                            timeout_message="op timed out", stdin=subprocess.DEVNULL)
         except (RuntimeError, OSError, ValueError, TypeError, subprocess.SubprocessError):
             raise RuntimeError("1Password operation failed") from None

@@ -62,8 +62,9 @@ class BitwardenLoginBackend(LoginBackend):
         # bw refuses a piped password ("Master password is required"); its non-interactive contract is
         # --passwordenv: the variable exists only in the child's environment, never in argv or ours.
         generation = _unlock.begin_unlock(self.name)
+        cmd = [str(self._bw()), "unlock", "--raw", "--nointeraction", "--passwordenv", "HERMES_BW_MASTER"]
         try:
-            proc = run_with_secret_env([str(self._bw()), "unlock", "--raw", "--nointeraction", "--passwordenv", "HERMES_BW_MASTER"],
+            proc = run_with_secret_env(cmd,
                                       env=self._env(None), secret_env="HERMES_BW_MASTER", secret=master_password,
                                       timeout=_TIMEOUT, label="bw")
         except (RuntimeError, OSError, ValueError, TypeError, subprocess.SubprocessError):
@@ -78,8 +79,9 @@ class BitwardenLoginBackend(LoginBackend):
         token = _unlock.get_session_token(self.name)
         if not token:
             raise UnlockRequired(self)
+        cmd = [str(self._bw()), *args, "--nointeraction"]
         try:
-            proc = run_cli([str(self._bw()), *args, "--nointeraction"], env=self._env(token), timeout=_TIMEOUT,
+            proc = run_cli(cmd, env=self._env(token), timeout=_TIMEOUT,
                            label="bw", timeout_message="bw timed out", stdin=subprocess.DEVNULL)
         except (RuntimeError, OSError, ValueError, TypeError, subprocess.SubprocessError):
             raise RuntimeError("Bitwarden operation failed") from None
