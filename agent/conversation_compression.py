@@ -2916,6 +2916,83 @@ def _run_summary_dispatch(
     return compressed
 
 
+def _fold_todo_snapshot(agent: Any, compressed: list, *, internal_note: bool = False) -> None:
+    """Strip stale todo snapshots from ``compressed`` and fold the live one in (in place)."""
+    todo_snapshot = agent._todo_store.format_for_injection()
+    # Non-empty store (even all done) is authoritative: drop the old snapshot. A
+    # truly empty store may be un-rehydrated post-compaction: keep the snapshot.
+    _todo_has_items = getattr(agent._todo_store, "has_items", None)
+    # Store may implement only format_for_injection(); unknown authority must
+    # preserve the pending snapshot rather than risk deleting it.
+    _todo_store_is_authoritative = False
+    with contextlib.suppress(Exception):
+        _todo_store_is_authoritative = bool(_todo_has_items()) if callable(_todo_has_items) else False
+    if internal_note:
+        from agent.compression_todo import place_internal_snapshot
+        place_internal_snapshot(compressed, todo_snapshot, _todo_store_is_authoritative)
+        return
+    if _todo_store_is_authoritative:
+        for _todo_idx in range(len(compressed) - 1, -1, -1):
+            _todo_message = compressed[_todo_idx]
+            if not isinstance(_todo_message, dict) or _todo_message.get("role") != "user":
+                continue
+            _todo_content = _todo_message.get("content")
+            _todo_stripped = _strip_stale_todo_snapshot_from_row(_todo_message)
+            if _todo_stripped == _todo_content:
+                continue
+            if _todo_message.get("_todo_snapshot_synthetic") and _todo_snapshot_is_only_content(
+                _todo_content, _todo_stripped
+            ):
+                compressed.pop(_todo_idx)
+                if _todo_idx < len(compressed):
+                    # A standalone snapshot can drift from the tail; deleting it may expose two
+                    # assistant rows, so use the normal replay repair to keep metadata consistent.
+                    agent._repair_message_sequence(compressed)
+            else:
+                strip_stale_todo_snapshot_from_merge_prefix(_todo_message)
+                _replace_message_content(_todo_message, _todo_stripped)
+                # No longer todo-only scaffolding; other synthetic flags stay authoritative and
+                # _is_real_user_message() recomputes provenance from content + flags.
+                _todo_message.pop("_todo_snapshot_synthetic", None)
+            break
+    if todo_snapshot:
+        # Retention parity (#84718): the snapshot below re-injects the imperative verbatim. If this same
+        # boundary pruned skill bodies to [SKILL_PRUNED: ...] markers, the policy that governed those tasks
+        # is gone — couple a reload instruction to the snapshot so the imperative never crosses the boundary
+        # alone.
+        _reload_notice = _pruned_skill_reload_notice(compressed)
+        if _reload_notice:
+            todo_snapshot = f"{todo_snapshot}\n\n{_reload_notice}"
+        # Closes the block, so the next strip keeps a user turn merged after it (#137652).
+        todo_snapshot = close_todo_snapshot(todo_snapshot)
+        # Any snapshot merged at an earlier boundary is stripped first so repeated compactions refresh
+        # rather than accumulate todo state (#26981). Scaffolding tails (continuation marker, summary
+        # handoff, a bare stale snapshot row) must never absorb the snapshot: merging would upgrade them to
+        # "real user" evidence and break zero-user provenance (#69292), so those keep the flagged standalone
+        # append and the real-user preservation pass continues to see todo scaffolding, not human intent.
+        from agent.context_compressor import _append_text_to_content
+        merged = False
+        _tail = compressed[-1] if compressed and isinstance(compressed[-1], dict) else None
+        if _tail is not None and _tail.get("role") == "user":
+            _stripped = _strip_stale_todo_snapshot(_tail.get("content"))
+            _probe = {key: value for key, value in _tail.items() if key != "content"}
+            _probe["content"] = _stripped
+            if _is_real_user_message(_probe):
+                _snapshot_text = f"\n\n{todo_snapshot}" if isinstance(_stripped, str) and _stripped else todo_snapshot
+                _replace_message_content(_tail, _append_text_to_content(_stripped, _snapshot_text))
+                merged = True
+            elif (
+                _stripped != _tail.get("content") and not _message_text({"role": "user", "content": _stripped}).strip()
+            ):
+                # The tail was nothing but an earlier snapshot row —
+                # refresh it in place instead of stacking a duplicate.
+                _replace_message_content(_tail, todo_snapshot)
+                _tail["_todo_snapshot_synthetic"] = True
+                merged = True
+        if not merged:
+            compressed.append({"role": "user", "content": todo_snapshot, "_todo_snapshot_synthetic": True})
+
+
 def _rebuild_system_prompt_at_boundary(agent: Any, system_message: str) -> str:
     """Refresh tool schemas and rebuild the system prompt at the commit boundary."""
     if getattr(agent, "_retain_seeded_system_prompt", False) is True:
@@ -4047,12 +4124,9 @@ def compress_context(
                 "active set (session=%s).", agent.session_id or "none",
             )
         compressed_user_turn_outcome = _ensure_compressed_has_user_turn(messages, compressed)
-        # Todo continuity may append to this assistant dict in place. The DB
-        # rewind matches the original row's byte-exact identity, not its
-        # post-fold content; keep a separate snapshot for carried-row lookup.
+        # Rewind the original row identity, not the assistant content after the fork todo fold.
         carried_reply = copy.deepcopy(reinserted_reply) if reinserted_reply is not None else None
-        from agent.compression_todo import fold_todo_snapshot
-        fold_todo_snapshot(agent, compressed)
+        _fold_todo_snapshot(agent, compressed, internal_note=True)
         new_system_prompt = _rebuild_system_prompt_at_boundary(agent, system_message)
         commit = _commit_compaction(
             agent, messages, compressed, in_place=in_place, lease=lease, new_system_prompt=new_system_prompt,

@@ -69,6 +69,22 @@ def _join_kept_text(head: str, tail: str) -> str:
     return f"{head}{_TEXT_JOIN}{tail}" if head and tail else head or tail
 
 
+def todo_snapshot_block(message: dict, text: str) -> str:
+    """The saved block alone, excluding a real user turn merged after a pre-footer snapshot."""
+    start = text.find(TODO_INJECTION_HEADER)
+    if start < 0:
+        return ""
+    if message.get("role") == "assistant":
+        # An internal note has no closing footer; task text may quote one literally.
+        return text[start:].rstrip()
+    if end := _TODO_FOOTER_LINE.search(text, start):
+        return text[start:end.start()].rstrip()
+    prefix = message.get(MERGED_TURN_PREFIX)
+    if message.get("role") == "user" and isinstance(prefix, str) and text.startswith(prefix) and start < len(prefix):
+        return prefix[start:].rstrip()
+    return text[start:].rstrip()
+
+
 def _strip_snapshot_text(text: str) -> str:
     """*text* without its first snapshot block. A block with no footer (written before the footer
     existed) ends the text, as it always did."""

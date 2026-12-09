@@ -3,10 +3,7 @@
 Past messages may be rewritten only here: preserve structured content and invalidate
 wire-content sidecars whenever a stale snapshot is removed or refreshed.
 """
-import logging
 from typing import Any
-
-logger = logging.getLogger(__name__)
 
 _TODO_INTERNAL_NOTE_PREFIX = (
     "[Internal continuity note preserved across context compression — "
@@ -63,9 +60,12 @@ def _refresh_stale_row(message: dict) -> bool:
         if message.get("_todo_snapshot_internal"):
             message.pop("_todo_snapshot_internal", None)
     elif role == "user":
-        from agent.conversation_compression import _strip_stale_todo_snapshot
-        stripped = _strip_stale_todo_snapshot(original)
+        from agent.conversation_compression_scaffolding import (
+            _strip_stale_todo_snapshot_from_row, strip_stale_todo_snapshot_from_merge_prefix,
+        )
+        stripped = _strip_stale_todo_snapshot_from_row(message)
         if stripped != original:
+            strip_stale_todo_snapshot_from_merge_prefix(message)
             return _keep_stripped_row(message, stripped, "_todo_snapshot_synthetic")
     return True
 
@@ -143,24 +143,11 @@ def _inject_todo_snapshot_internal_note(messages: list, todo_snapshot: str) -> N
     _repair_after_removal(messages, removed_rows)
 
 
-def fold_todo_snapshot(agent: Any, compressed: list) -> None:
-    """Refresh once; an unhydrated store preserves the last pending snapshot.
-
-    A nonempty store is authoritative even when every item is complete. Only a
-    truly empty/unknown store may recover continuity from the previous boundary.
-    """
+def place_internal_snapshot(compressed: list, snapshot: str, authoritative: bool) -> None:
+    """Place the live snapshot as an assistant note, recovering its predecessor only for an unhydrated store."""
     from agent.conversation_compression import _pruned_skill_reload_notice
-    from tools.todo_tool import TODO_INJECTION_HEADER
+    from agent.conversation_compression_scaffolding import todo_snapshot_block
 
-    snapshot = agent._todo_store.format_for_injection()
-    has_items = getattr(agent._todo_store, "has_items", None)
-    authoritative = bool(snapshot)
-    if callable(has_items):
-        try:
-            authoritative = authoritative or bool(has_items())
-        except Exception:
-            # Third-party store: preserve continuity when authority is unknown.
-            logger.debug("todo store has_items() failed; keeping the last snapshot", exc_info=True)
     if not snapshot and not authoritative:
         for message in reversed(compressed):
             if not isinstance(message, dict) or message.get("role") not in {"assistant", "user"}:
@@ -171,8 +158,8 @@ def fold_todo_snapshot(agent: Any, compressed: list) -> None:
                 if not isinstance(part, dict) or part.get("type") != "text":
                     continue
                 body = str(part.get("text") or "")
-                if TODO_INJECTION_HEADER in body:
-                    snapshot = body[body.index(TODO_INJECTION_HEADER):].strip()
+                if recovered := todo_snapshot_block(message, body):
+                    snapshot = recovered
                     break
             if snapshot:
                 break
