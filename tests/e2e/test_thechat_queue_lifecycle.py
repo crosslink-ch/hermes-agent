@@ -14,7 +14,7 @@ import pytest
 
 from gateway.config import Platform, PlatformConfig
 from gateway.platforms.thechat import TheChatAdapter
-from tests.e2e.conftest import make_runner
+from tests.e2e.test_gateway_core_session_flows import make_runner_and_adapter
 
 
 CONVERSATION_ID = "11111111-1111-4111-8111-111111111111"
@@ -112,8 +112,8 @@ def thechat_event(*, invocation_id: str, text: str, message_id: str) -> dict[str
 
 
 @pytest.mark.asyncio
-async def test_thechat_queue_command_completes_ack_without_second_stuck_working_state() -> None:
-    runner = make_runner(Platform.THECHAT)
+async def test_thechat_queue_command_completes_ack_without_second_stuck_working_state(monkeypatch) -> None:
+    runner, _ = make_runner_and_adapter(monkeypatch)
     client = RecordingTheChatClient()
     adapter = TheChatAdapter(PlatformConfig(enabled=True, token="thechat-test-token"))
     cast(Any, adapter)._client = client
