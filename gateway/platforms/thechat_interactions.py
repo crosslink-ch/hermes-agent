@@ -149,7 +149,7 @@ class TheChatInteractionsMixin:
         metadata: Optional[dict[str, Any]] = None,
     ) -> SendResult:
         """Publish a structured clarify request on the original invocation."""
-        from tools import clarify_gateway
+        from approval import clarify_gateway
 
         pending = clarify_gateway.get_pending_request(clarify_id)
         multi_select = bool(pending and pending.get("multi_select"))

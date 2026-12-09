@@ -29,7 +29,7 @@ from tests.gateway.test_thechat import (
 async def test_direct_approval_resolves_exact_waiter_without_message_dispatch(
     tmp_path, monkeypatch
 ):
-    from tools.approval_gateway_wait import _ApprovalEntry
+    from approval.gateway_wait import _ApprovalEntry
     from approval.gate import _gateway_queues
 
     monkeypatch.setenv("HERMES_HOME", str(tmp_path))
@@ -86,7 +86,7 @@ async def test_direct_approval_resolves_exact_waiter_without_message_dispatch(
 
 @pytest.mark.asyncio
 async def test_direct_approval_cannot_jump_fifo_head(tmp_path, monkeypatch):
-    from tools.approval_gateway_wait import _ApprovalEntry
+    from approval.gateway_wait import _ApprovalEntry
     from approval.gate import _gateway_queues
 
     monkeypatch.setenv("HERMES_HOME", str(tmp_path))
@@ -126,7 +126,7 @@ async def test_direct_approval_cannot_jump_fifo_head(tmp_path, monkeypatch):
 async def test_direct_webhook_acks_before_blocked_resolution_publication(
     tmp_path, monkeypatch
 ):
-    from tools.approval_gateway_wait import _ApprovalEntry
+    from approval.gateway_wait import _ApprovalEntry
     from approval.gate import _gateway_queues
 
     class _BlockingResolutionClient(_FakeClient):
@@ -192,7 +192,7 @@ async def test_direct_webhook_acks_before_blocked_resolution_publication(
 async def test_direct_webhook_acks_when_ledger_completion_needs_retry(
     tmp_path, monkeypatch
 ):
-    from tools.approval_gateway_wait import _ApprovalEntry
+    from approval.gateway_wait import _ApprovalEntry
     from approval.gate import _gateway_queues
 
     monkeypatch.setenv("HERMES_HOME", str(tmp_path))
@@ -260,7 +260,7 @@ async def test_direct_clarify_resolves_string_or_json_encoded_list(
     multi_select,
     expected_waiter_response,
 ):
-    from tools import clarify_gateway
+    from approval import clarify_gateway
 
     monkeypatch.setenv("HERMES_HOME", str(tmp_path))
     adapter = _make_adapter()
@@ -318,7 +318,7 @@ async def test_direct_clarify_resolves_string_or_json_encoded_list(
 async def test_typed_clarify_winner_rejects_late_direct_callback_and_clears_card(
     tmp_path, monkeypatch
 ):
-    from tools import clarify_gateway
+    from approval import clarify_gateway
 
     monkeypatch.setenv("HERMES_HOME", str(tmp_path))
     adapter = _make_adapter()
@@ -397,7 +397,7 @@ async def test_typed_clarify_winner_rejects_late_direct_callback_and_clears_card
 async def test_direct_interaction_rejects_cross_context_resolution(
     tmp_path, monkeypatch, mutation
 ):
-    from tools.approval_gateway_wait import _ApprovalEntry
+    from approval.gateway_wait import _ApprovalEntry
     from approval.gate import _gateway_queues
 
     monkeypatch.setenv("HERMES_HOME", str(tmp_path))
@@ -434,7 +434,7 @@ async def test_direct_interaction_rejects_cross_context_resolution(
 async def test_direct_interaction_returns_stale_when_waiter_is_gone(
     tmp_path, monkeypatch
 ):
-    from tools.approval_gateway_wait import _ApprovalEntry
+    from approval.gateway_wait import _ApprovalEntry
     from approval.gate import _gateway_queues
 
     monkeypatch.setenv("HERMES_HOME", str(tmp_path))
@@ -522,7 +522,7 @@ async def test_direct_interaction_auth_and_malformed_statuses(tmp_path, monkeypa
 async def test_direct_interaction_duplicate_and_conflicting_reuse(
     tmp_path, monkeypatch
 ):
-    from tools.approval_gateway_wait import _ApprovalEntry
+    from approval.gateway_wait import _ApprovalEntry
     from approval.gate import _gateway_queues
 
     monkeypatch.setenv("HERMES_HOME", str(tmp_path))

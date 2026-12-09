@@ -57,7 +57,7 @@ RESTART_CANCEL_REASON = "Hermes restarted. Ask again."
 RESTART_ACK_NOTE = "Hermes restarted before it could use this answer."
 STALE_ACK_NOTE = "Hermes was no longer waiting for this answer."
 ANSWERED_IN_CHAT_REASON = "Answered in the conversation."
-# Why an approval wait ended without a TheChat answer (``tools.approval_gateway_wait`` settle reasons).
+# Why an approval wait ended without a TheChat answer (``approval.gateway_wait`` settle reasons).
 SETTLE_REASONS = {
     "timeout": "Nobody answered in time, so Hermes did not run the command.",
     "interrupted": "The run was stopped before anyone answered.",
@@ -161,7 +161,7 @@ def _is_hermes_request(item: Any) -> bool:
 class BotRequestBridge:
     """Owned by ``TheChatAdapter``; all state is touched on the adapter's event loop only.
 
-    Settle hooks from ``tools.approval`` run on the agent thread and are hopped onto the loop.
+    Settle hooks from ``approval.gate`` run on the agent thread and are hopped onto the loop.
     """
 
     def __init__(self, adapter: Any, *, redact: Callable[[Any], Any]):
@@ -320,7 +320,7 @@ class BotRequestBridge:
         context: Optional[dict[str, Any]],
         thread_id: Optional[str],
     ) -> SendResult:
-        from tools import clarify_gateway
+        from approval import clarify_gateway
 
         self._loop = asyncio.get_running_loop()
         from tools.clarify_tool import strip_recommended

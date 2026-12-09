@@ -884,7 +884,7 @@ async def test_interaction_request_retries_ambiguous_progress_with_same_id():
 
 @pytest.mark.asyncio
 async def test_send_clarify_posts_structured_request_and_keeps_typed_fallback():
-    from tools import clarify_gateway
+    from approval import clarify_gateway
 
     adapter = _make_adapter()
     adapter._contexts[CONVERSATION_ID] = _context(INVOCATION_ID)
@@ -944,7 +944,7 @@ async def test_send_clarify_posts_structured_request_and_keeps_typed_fallback():
 
 @pytest.mark.asyncio
 async def test_send_open_ended_clarify_uses_null_choices():
-    from tools import clarify_gateway
+    from approval import clarify_gateway
 
     adapter = _make_adapter()
     adapter._contexts[CONVERSATION_ID] = _context(INVOCATION_ID)

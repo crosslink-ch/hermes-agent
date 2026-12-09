@@ -20,9 +20,9 @@ import pytest
 from gateway.config import PlatformConfig
 from gateway.platforms import thechat_requests
 from gateway.platforms.thechat import TheChatAdapter
-from tools import approval as approval_mod
-from tools import approval_gateway_wait as wait_mod
-from tools import clarify_gateway
+from approval import gate as approval_mod
+from approval import gateway_wait as wait_mod
+from approval import clarify_gateway
 
 CONVERSATION_ID = "11111111-1111-4111-8111-111111111111"
 INVOCATION_ID = "22222222-2222-4222-8222-222222222222"

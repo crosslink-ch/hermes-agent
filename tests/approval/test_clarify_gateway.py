@@ -44,7 +44,7 @@ class TestClarifyPrimitive:
         assert result == "B"
 
     def test_first_resolution_wins_atomically(self):
-        from tools import clarify_gateway as cm
+        from approval import clarify_gateway as cm
 
         entry = cm.register("race-id", "race-session", "Pick", ["A", "B"])
         barrier = threading.Barrier(3)
@@ -70,7 +70,7 @@ class TestClarifyPrimitive:
 
     def test_duplicate_registration_is_rejected(self):
         import pytest
-        from tools import clarify_gateway as cm
+        from approval import clarify_gateway as cm
 
         original = cm.register("duplicate-id", "sk", "First", None)
         with pytest.raises(ValueError, match="Duplicate pending clarify id"):
