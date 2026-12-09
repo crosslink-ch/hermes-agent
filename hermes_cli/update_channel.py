@@ -33,7 +33,6 @@ installers and boot paths read it before the full config machinery loads.
 from __future__ import annotations
 
 from pm.environments import install_key, installs_root
-from hermes_cli import distribution
 from hermes_cli.release_channels import validate_name
 from contextlib import contextmanager
 import logging
@@ -45,6 +44,8 @@ from pm.paths import install_root
 
 logger = logging.getLogger(__name__)
 
+# Source policy lives in this standalone build/stamp leaf: Cross-Link follows main.
+SOURCE_STABLE_BY_DEFAULT = False
 CHANNEL_MAIN = "main"
 CHANNEL_STABLE = "stable"
 CHANNEL_CANARY = "canary"
@@ -262,7 +263,7 @@ def default_channel(project_root: Optional[Path] = None) -> str:
     stamp = _read_stamp(root)
     if not _package_channel(stamp):
         # The distribution owns source subscription policy, separately from artifact publication.
-        return CHANNEL_STABLE if distribution.SOURCE_STABLE_BY_DEFAULT and _tracks_official_origin(root) else CHANNEL_MAIN
+        return CHANNEL_STABLE if SOURCE_STABLE_BY_DEFAULT and _tracks_official_origin(root) else CHANNEL_MAIN
     if stamp.get("source") == "channel-build":
         request = stamp.get("channelBuild")
         if not isinstance(request, dict):

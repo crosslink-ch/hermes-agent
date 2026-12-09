@@ -57,11 +57,11 @@ def _rest_client(repo: Path, root: Path, worker: Path, monkeypatch):
 @pytest.fixture
 def checkout_env(tmp_path, monkeypatch):
     import hermes_constants
-    from hermes_cli import distribution, github_api, source_check, source_releases
+    from hermes_cli import github_api, source_check, source_releases, update_channel
 
     # Model the stable-by-default upstream distribution tested by this HTTP fixture.
     # Cross-Link main-only policy is exercised by test_crosslink_source_authority.
-    monkeypatch.setattr(distribution, "SOURCE_STABLE_BY_DEFAULT", True)
+    monkeypatch.setattr(update_channel, "SOURCE_STABLE_BY_DEFAULT", True)
     monkeypatch.setattr(source_releases, "OFFICIAL_REPOSITORY", "NousResearch/hermes-agent")
     monkeypatch.setattr(source_check, "OFFICIAL_REPOSITORY", "NousResearch/hermes-agent")
 
