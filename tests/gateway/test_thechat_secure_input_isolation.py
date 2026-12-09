@@ -50,7 +50,7 @@ async def test_optins_are_literal_profile_booleans_not_truthiness(raw, monkeypat
     from hermes_constants import get_hermes_home
     from tools.skills_tool_setup import _capture_required_environment_variables
     from tools import skills_tool, terminal_tool as terminal
-    from tools.terminal_tool_sudo import _transform_sudo_command
+    from terminal_backends.sudo import _transform_sudo_command
     adapter = prepare(monkeypatch, {"value": "must-not-be-requested"})
     atomic_config_write(get_hermes_home() / "config.yaml", {"platforms": {"thechat": {"secure_input": {
         "allow_sudo": raw, "allow_skill_secrets": raw}}}})
@@ -122,7 +122,7 @@ async def test_revoked_during_resolution_never_reaches_code_sink(monkeypatch):
 def test_thread_propagation_installs_explicit_none_on_reused_worker():
     from agent.vault_backends import unlock
     from tools import terminal_tool
-    from tools.thread_context import propagate_context_to_thread
+    from tools.context import propagate_context_to_thread
     from tools.skills_tool_setup import secret_capture_scope, _capture_required_environment_variables
     from tools import skills_tool
     callback = lambda *_: pytest.fail("stale worker prompt")
@@ -143,7 +143,7 @@ def test_thread_propagation_installs_explicit_none_on_reused_worker():
 
 def test_unscoped_multiplex_sudo_never_borrows_launch_secret(monkeypatch):
     from agent.secret_scope import is_multiplex_active, set_multiplex_active, set_secret_scope, reset_secret_scope
-    from tools.terminal_tool_sudo import _transform_sudo_command, sudo_prompt_scope
+    from terminal_backends.sudo import _transform_sudo_command, sudo_prompt_scope
     monkeypatch.setenv("SUDO_PASSWORD", "launch-profile-secret")
     previous = is_multiplex_active()
     token = set_secret_scope(None)

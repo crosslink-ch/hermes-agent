@@ -658,7 +658,7 @@ class TheChatInteractionsMixin:
         response = interaction["response"]
 
         if interaction["requestType"] == "approval.request":
-            from tools.approval import resolve_gateway_approval
+            from approval.gate import resolve_gateway_approval
 
             resolved = resolve_gateway_approval(
                 session_key,
@@ -666,7 +666,7 @@ class TheChatInteractionsMixin:
                 request_id=request_id,
             )
         else:
-            from tools.clarify_gateway import resolve_gateway_clarify
+            from approval.clarify_gateway import resolve_gateway_clarify
 
             clarify_response = (
                 json.dumps(response, ensure_ascii=False)
@@ -677,12 +677,12 @@ class TheChatInteractionsMixin:
 
         if resolved != 1:
             if interaction["requestType"] == "approval.request":
-                from tools.approval import has_gateway_approval_request
+                from approval.gate import has_gateway_approval_request
 
                 if not has_gateway_approval_request(session_key, request_id):
                     self._forget_interaction_request(request_id)
             else:
-                from tools.clarify_gateway import get_request_state
+                from approval.clarify_gateway import get_request_state
 
                 if get_request_state(request_id) == "missing":
                     self._forget_interaction_request(request_id)

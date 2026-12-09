@@ -12,6 +12,7 @@ falling back to ``os.environ``. Design: ``website/docs/developer-guide/multiplex
 from __future__ import annotations
 
 import codecs
+import re
 import os
 import threading
 from collections import OrderedDict

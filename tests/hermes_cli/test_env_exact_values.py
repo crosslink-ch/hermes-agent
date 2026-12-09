@@ -47,7 +47,7 @@ def test_unmarked_assignments_keep_legacy_scope_semantics_across_profiles(tmp_pa
 ])
 def test_exact_writer_survives_scoped_and_fresh_startup_loaders(tmp_path, monkeypatch, value):
     from dotenv import dotenv_values
-    from tools.environments.local import build_subprocess_env
+    from terminal_backends.local import build_subprocess_env
     key = "SYNTHETIC_EXACT_KEY"  # exercises the normal startup credential sanitizer too
     monkeypatch.delenv(key, raising=False)
     previous = is_multiplex_active()

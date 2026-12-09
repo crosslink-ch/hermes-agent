@@ -34,7 +34,7 @@ def _dispatch(registry, name, args):
 
 async def run_tool(adapter, name, args, *, sender="owner", check=None):
     from tools.registry import registry
-    from tools.thread_context import propagate_context_to_thread
+    from tools.context import propagate_context_to_thread
     class Agent:
         is_interrupted = False
         def run_conversation(self, *_a, **_kw):
@@ -219,7 +219,7 @@ async def test_sudo_real_transform_ephemeral_and_opt_in(tmp_path, monkeypatch):
 
 
 def test_native_sudo_refuses_command_embedded_transport():
-    from tools.terminal_tool_sudo import sudo_prompt_scope, _transform_sudo_command
+    from terminal_backends.sudo import sudo_prompt_scope, _transform_sudo_command
     with sudo_prompt_scope(lambda: pytest.fail("secret would enter a command string")):
         assert _transform_sudo_command("sudo synthetic", allow_native_prompt=False) == ("sudo synthetic", None)
 

@@ -22,7 +22,7 @@ from urllib.parse import parse_qs, quote, urljoin, urlsplit, urlunsplit
 import httpx
 
 from gateway.platforms.base import SendResult, cache_media_bytes, get_inbound_media_max_bytes
-from tools.url_safety import async_is_safe_url, create_ssrf_safe_async_client
+from utils.url_safety import async_is_safe_url, create_ssrf_safe_async_client
 
 logger = logging.getLogger("gateway.platforms.thechat")
 

@@ -109,7 +109,7 @@ def test_explicit_thechat_target_routes_without_directory_resolution():
     chat_id = "11111111-1111-4111-8111-111111111111"
 
     with patch("gateway.config.load_gateway_config", return_value=config), \
-         patch("tools.interrupt.is_interrupted", return_value=False), \
+         patch("tools.context.is_interrupted", return_value=False), \
          patch("gateway.channel_directory.resolve_channel_name") as resolve_mock, \
          patch("model_tools._run_async", side_effect=_run_async_immediately), \
          patch("gateway.outbound.send._send_to_platform", new=AsyncMock(return_value={"success": True})) as send_mock:
@@ -152,7 +152,7 @@ def test_cron_thechat_duplicate_home_target_is_skipped():
         clear=False,
     ), \
          patch("gateway.config.load_gateway_config", return_value=config), \
-         patch("tools.interrupt.is_interrupted", return_value=False), \
+         patch("tools.context.is_interrupted", return_value=False), \
          patch("model_tools._run_async", side_effect=_run_async_immediately), \
          patch("gateway.outbound.send._send_to_platform", new=AsyncMock(return_value={"success": True})) as send_mock:
         result = json.loads(

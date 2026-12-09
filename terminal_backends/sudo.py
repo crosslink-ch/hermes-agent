@@ -6,6 +6,10 @@ Split out of ``tools/terminal_tool.py``; every public/patched name is re-importe
 
 import hashlib
 import logging
+from tools.context import is_interrupted, is_thread_interrupted
+from pathlib import Path
+from hermes_platform.resolver.core import LookupContext, locate_command
+from agent.secret_scope import get_secret, UnscopedSecretError
 import os
 import platform
 import re
@@ -56,7 +60,6 @@ class NativeSudoRefused(RuntimeError):
 
 
 def native_sudo_is_current() -> bool:
-    from tools.interrupt import is_interrupted, is_thread_interrupted
     check = _sudo_prompt_current.get()
     return bool(callable(_sudo_prompt_override.get()) and (check is None or check())
                 and not is_interrupted() and not is_thread_interrupted(threading.get_ident()))
@@ -64,8 +67,6 @@ def native_sudo_is_current() -> bool:
 
 def _native_sudo_binary() -> str:
     # Ignore PATH/shell aliases/functions: the credential recipient must be system sudo.
-    from pathlib import Path
-    from hermes_platform.resolver.core import LookupContext, locate_command
     command = locate_command("sudo", LookupContext(path=os.defpath)).command
     if command:
         path = Path(command[0]).resolve()
@@ -82,7 +83,6 @@ def prepare_native_sudo(command: str, *, supported: bool):
     expansions, redirections, env assignments, wrappers or sudo mode flags.
     The same explicit run-as user/group goes to validation and execution.
     """
-    from agent.secret_scope import get_secret, UnscopedSecretError
     if _sudo_prompt_override.get() is _UNSET_PROMPT or not _count_real_sudo_invocations(command):
         return None
     try:
@@ -628,7 +628,6 @@ def _transform_sudo_command(
         return command, None
 
     # A missing multiplex scope must never borrow the launch profile's SUDO_PASSWORD.
-    from agent.secret_scope import get_secret, UnscopedSecretError
     try:
         _configured_password = get_secret("SUDO_PASSWORD")
     except UnscopedSecretError:

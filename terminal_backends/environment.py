@@ -10,6 +10,9 @@ or a temp file (local). Cohesive pieces live in sibling modules (``base_output``
 import contextvars
 import hashlib
 import logging
+from terminal_backends.sudo import (
+            NativeSudoRefused, prepare_native_sudo, _prompt_for_sudo_password,
+        )
 import os
 import shlex
 import subprocess
@@ -784,11 +787,10 @@ class BaseEnvironment(LongLivedProcessMixin, ABC):
         """
         self._before_execute()
 
-        from tools.terminal_tool_sudo import (
-            NativeSudoRefused, prepare_native_sudo, _prompt_for_sudo_password,
-        )
-        from tools.environments.local import LocalEnvironment
-        from tools.environments import native_sudo
+        # health: allow PLC0415 -- local defines a subclass of this module’s BaseEnvironment
+        from terminal_backends.local import LocalEnvironment
+        # health: allow PLC0415 -- the native helper imports this module’s foreground-spawn protocol
+        from terminal_backends import native_sudo
         effective_timeout = timeout or self.timeout
         effective_cwd = cwd or self.cwd
         try:

@@ -34,6 +34,11 @@ import json
 import re
 import secrets
 import logging
+from agent.vault_backends.unlock import VaultPromptUnavailable
+from agent.vault_backends.unlock import external_access_allowed
+from agent.vault_backends.plugin import PluginBackendError
+from agent.vault_backends.unlock import unlock_attempt
+from agent.vault_backends.unlock import code_values_are_exact
 import subprocess
 import time
 from contextlib import contextmanager
@@ -41,6 +46,7 @@ from contextvars import ContextVar
 from dataclasses import dataclass
 from typing import Any, Dict, Iterator, Optional
 
+from agent import vault_store
 from agent.vault_store import normalize_origin
 from tools.browser_vault_context import plugin_errors_as_refusal, saved_origins, snapshot_refusal, write_backend_code
 
@@ -478,7 +484,6 @@ def _bound_page_origin(task_id: str, meta: Any, probe_kind: str) -> _CheckedPage
 
 def _ask_surface(prompt, *args) -> tuple[bool, Any]:
     """``(answered, value)`` from a surface's secure prompt; a prompt that raised is ``(False, None)``."""
-    from agent.vault_backends.unlock import VaultPromptUnavailable
     try:
         return True, prompt(*args)
     except VaultPromptUnavailable:
@@ -488,7 +493,6 @@ def _ask_surface(prompt, *args) -> tuple[bool, Any]:
 
 
 def _external_vault_denial(*, handle: str = "", backend: str = "") -> Optional[str]:
-    from agent.vault_backends.unlock import external_access_allowed
     name = backend or ("bitwarden" if handle.startswith("bw:") else "onepassword" if handle.startswith("op:") else "")
     if name in {"bitwarden", "onepassword"} and not external_access_allowed(name):
         return json.dumps({"success": False, "error_type": "external_vault_access_denied",
@@ -518,7 +522,6 @@ def browser_vault_list() -> str:
         try:
             metas = backend.list_items()
         except Exception as exc:
-            from agent.vault_backends.plugin import PluginBackendError
             # A plugin backend's error is fixed core text; any other exception may carry CLI stderr.
             errors.append({"backend": backend.name,
                            "error": str(exc)[:200] if isinstance(exc, PluginBackendError) else "Password manager listing failed."})
@@ -571,7 +574,6 @@ def browser_vault_unlock(backend_name: str) -> str:
                            "error": (f"{backend.display_name} is locked and this session cannot prompt for the "
                                      "master password (headless/cron/API). Unlock it from an interactive Hermes "
                                      "session or the Desktop app first.")})
-    from agent.vault_backends.unlock import unlock_attempt
     prompt = get_unlock_prompt_callback()
     # Fence BEFORE the human-length prompt, not merely before the manager child starts.
     with unlock_attempt(backend.name):
@@ -603,7 +605,7 @@ def browser_vault_save_login(label: str = "", task_id: Optional[str] = None) -> 
     # health: allow PLC0415 -- surfaces swap these callbacks per turn; the names are read at call time
     from agent.vault_backends.unlock import (VaultPromptUnavailable, external_access_allowed, can_prompt_here,
                                               get_save_login_prompt_callback)
-    from agent.vault_store import VaultError, get_vault_store
+    VaultError, get_vault_store = vault_store.VaultError, vault_store.get_vault_store
 
     denied = {"success": False, "error_type": "save_not_authorized",
               "error": "This invocation is not authorized to save a login."}
@@ -773,7 +775,6 @@ def _enter_code_on_page(backend: Any, handle: str, meta: Any, origin: str, effec
                                      "Save an authenticator key for this login so codes can be generated automatically.")})
     def ask_code() -> str:
         code = prompt(site, "") or ""
-        from agent.vault_backends.unlock import code_values_are_exact
         if not code_values_are_exact():
             code = code.strip().replace(" ", "").replace("-", "")
         return code

@@ -152,7 +152,7 @@ class TestBlockingGatewayApproval:
     def test_request_ids_are_unique_and_targeting_never_falls_back_to_fifo(self):
         """A stale direct click must not approve the next queued command."""
         from tools.approval_gateway_wait import _ApprovalEntry
-        from tools.approval import _gateway_queues, resolve_gateway_approval
+        from approval.gate import _gateway_queues, resolve_gateway_approval
 
         session_key = "test-targeted"
         first = _ApprovalEntry({"command": "first"})
@@ -196,7 +196,7 @@ class TestBlockingGatewayApproval:
         assert second.result == "deny"
 
     def test_targeted_batch_consent_cannot_skip_an_unrelated_request(self):
-        from tools.approval import _gateway_queues, resolve_gateway_approval
+        from approval.gate import _gateway_queues, resolve_gateway_approval
         from tools.approval_gateway_wait import _ApprovalEntry
 
         key = "mixed-approval-queue"
@@ -412,7 +412,7 @@ class TestApprovalResolutionNotice:
     async def test_approve_notifies_capable_adapter(self):
         """/approve emits a resolution notice so approval cards dismiss."""
         from tools.approval_gateway_wait import _ApprovalEntry
-        from tools.approval import _gateway_queues
+        from approval.gate import _gateway_queues
 
         runner = _make_runner()
         adapter = _ApprovalCardAdapter()
@@ -438,7 +438,7 @@ class TestApprovalResolutionNotice:
     @pytest.mark.asyncio
     async def test_deny_all_notifies_capable_adapter(self):
         from tools.approval_gateway_wait import _ApprovalEntry
-        from tools.approval import _gateway_queues
+        from approval.gate import _gateway_queues
 
         runner = _make_runner()
         adapter = _ApprovalCardAdapter()
@@ -468,7 +468,7 @@ class TestApprovalResolutionNotice:
     @pytest.mark.asyncio
     async def test_notice_failure_does_not_break_approve_reply(self):
         from tools.approval_gateway_wait import _ApprovalEntry
-        from tools.approval import _gateway_queues
+        from approval.gate import _gateway_queues
 
         class _FailingAdapter(_ApprovalCardAdapter):
             async def send_approval_resolution(self, **kwargs):
@@ -490,7 +490,7 @@ class TestApprovalResolutionNotice:
     async def test_adapters_without_capability_are_skipped(self):
         """Plain adapters (MagicMock here) must not receive resolution calls."""
         from tools.approval_gateway_wait import _ApprovalEntry
-        from tools.approval import _gateway_queues
+        from approval.gate import _gateway_queues
 
         runner = _make_runner()
         source = _make_source()

@@ -21,6 +21,8 @@ import/patch target): ``terminal_tool_config`` (TERMINAL_* reads, ``_quiet``),
 
 import json
 import logging
+from terminal_backends.sudo import scoped_sudo_callback
+from terminal_backends.sudo import NativeSudoRefused, prepare_native_sudo
 import os
 import time
 import threading
@@ -85,7 +87,6 @@ _callback_tls = threading.local()
 
 
 def _get_sudo_password_callback():
-    from tools.terminal_tool_sudo import scoped_sudo_callback
     return scoped_sudo_callback(getattr(_callback_tls, "sudo_password", None))
 
 
@@ -1677,7 +1678,6 @@ def terminal_tool(
                 # caller could not have meant for a foreground call, and the two are exclusive anyway.
                 background, notify_on_complete, watch_patterns = True, True, None
             if background:
-                from tools.terminal_tool_sudo import NativeSudoRefused, prepare_native_sudo
                 try:
                     prepare_native_sudo(command, supported=False)
                 except NativeSudoRefused as exc:

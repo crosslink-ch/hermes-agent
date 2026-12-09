@@ -30,6 +30,7 @@ from persistence.sqlite._state.common import (
     escape_like as _escape_like, fts_rebuild_admission,
 )
 from persistence.sqlite._state.holders import _read_proc_argv
+from ._fts_recovery import _recover_stale_fts_locked
 from persistence.sqlite._fts_write_retry import _mark_fts_stale_and_drop_triggers, _detach_stale_fts_if_marked
 from storage_errors import is_fts_scoped_corruption_error, is_sqlite_lock_error
 
@@ -724,120 +725,6 @@ def retry_deferred_fts_recovery(holder: StoreHolder) -> bool:
             "In-process retry of the deferred stale state.db FTS rebuild failed; will retry later.", exc_info=True,
         )
         return False
-
-
-def _recover_stale_fts_locked(holder: StoreHolder, cursor: sqlite3.Cursor, *, legacy: bool) -> bool:
-    """Body of :meth:`_recover_stale_fts`; caller holds rebuild authority. One write
-    transaction, so no canonical writer slips between rebuild and trigger restoration."""
-    include_trigram = False
-    try:
-        holder._conn.execute("BEGIN IMMEDIATE")
-        marker = cursor.execute(
-            "SELECT 1 FROM state_meta WHERE key = ? LIMIT 1",
-            (FTS_STALE_KEY,),
-        ).fetchone()
-        if marker is None:
-            # A peer may have completed recovery after our initial read.
-            # Missing metadata alone does not prove the indexes are healthy.
-            try:
-                base_status = _fts_table_probe(holder, cursor, "messages_fts")
-                trigram_status = _fts_table_probe(holder,
-                    cursor, "messages_fts_trigram"
-                )
-            except (sqlite3.DatabaseError, UnicodeDecodeError):
-                # Keep the admitted write transaction and rebuild the corrupt
-                # vtable, just as the marked-stale path below does.
-                pass
-            else:
-                holder._conn.rollback()
-                holder._fts_stale = False
-                holder._fts_enabled = base_status is True
-                holder._trigram_available = trigram_status is True
-                return holder._fts_enabled
-
-        try:
-            trigram_status = _fts_table_probe(holder,
-                cursor, "messages_fts_trigram"
-            )
-        except (sqlite3.DatabaseError, UnicodeDecodeError):
-            # A corrupt vtable may fail even a LIMIT 0 probe. It still
-            # needs to be included in the drop-and-recreate recovery.
-            trigram_status = True
-        include_trigram = trigram_status is True or (
-            not legacy and _trigram_tokenizer_available(holder, cursor)
-        )
-
-        # Keep marker creation and every trigger/table transition in the
-        # same write transaction.
-        _mark_fts_stale_and_drop_triggers(holder, cursor)
-        if include_trigram:
-            cursor.execute("DROP TABLE IF EXISTS messages_fts_trigram")
-        cursor.execute("DROP VIEW IF EXISTS messages_fts_trigram_src")
-        cursor.execute("DROP TABLE IF EXISTS messages_fts")
-
-        schema_sql = LEGACY_FTS_SQL if legacy else FTS_SQL
-        if include_trigram:
-            schema_sql += (
-                LEGACY_FTS_TRIGRAM_SQL if legacy else FTS_TRIGRAM_SQL
-            )
-        _execute_ddl_script_transactional(cursor, schema_sql)
-        _rebuild_fts_indexes(cursor, legacy=legacy, include_trigram=include_trigram)
-        if not legacy:
-            cursor.execute(_DROP_RETIRED_TOOL_HIGH_WATER_SQL)
-        cursor.execute(
-            "DELETE FROM state_meta WHERE key IN (?, ?)",
-            (FTS_STALE_KEY, FTS_REBUILD_DEFERRAL_KEY),
-        )
-        holder._conn.commit()
-    except sqlite3.DatabaseError as exc:
-        try:
-            if holder._conn.in_transaction:
-                holder._conn.rollback()
-        except sqlite3.Error:
-            pass
-
-        # Recovery failed. Re-establish the marker/trigger invariant in a
-        # fresh transaction: triggers may be absent only while stale is
-        # durably recorded. This also repairs any pre-existing unmarked gap.
-        detach_exc = None
-        try:
-            holder._conn.execute("BEGIN IMMEDIATE")
-            _mark_fts_stale_and_drop_triggers(holder, cursor)
-            holder._conn.commit()
-        except sqlite3.Error as cleanup_exc:
-            detach_exc = cleanup_exc
-            try:
-                if holder._conn.in_transaction:
-                    holder._conn.rollback()
-            except sqlite3.Error:
-                pass
-
-        holder._fts_stale = True
-        holder._fts_enabled = False
-        holder._trigram_available = False
-        if detach_exc is not None:
-            logger.error(
-                "Automatic FTS recovery failed (%s), and stale-marker "
-                "cleanup also failed (%s).",
-                exc,
-                detach_exc,
-            )
-        else:
-            logger.error(
-                "Automatic rebuild of stale FTS indexes failed (%s); "
-                "canonical writes remain enabled with FTS detached.",
-                exc,
-            )
-        return False
-
-    holder._fts_stale = False
-    holder._fts_enabled = True
-    holder._trigram_available = include_trigram
-    logger.warning(
-        "Rebuilt stale state.db FTS indexes from canonical messages and "
-        "restored sync triggers."
-    )
-    return True
 
 
 def _trigram_tokenizer_available(holder: StoreHolder, cursor: sqlite3.Cursor) -> bool:

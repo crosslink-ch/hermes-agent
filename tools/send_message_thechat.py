@@ -1,6 +1,9 @@
 """Standalone proactive TheChat text and attachment delivery."""
 from __future__ import annotations
 
+from gateway.config import Platform
+from gateway.outbound.senders import _live_adapter
+from gateway.otel import start_span
 import os
 import uuid
 from typing import cast
@@ -21,10 +24,9 @@ async def _send_thechat_media(
     force_document=False,
 ):
     """Deliver proactive TheChat media via a live or outbound-only adapter."""
-    from gateway.config import Platform
+    # health: allow PLC0415 -- load the platform SDK only for a TheChat delivery
     from gateway.platforms.thechat import TheChatAdapter
 
-    from gateway.outbound.senders import _live_adapter
 
     # The upstream resolver is profile-scoped and fails closed on a missing
     # secondary transport; never borrow the default profile's bot identity.
@@ -117,7 +119,6 @@ async def _send_thechat_media(
 
 async def _send_thechat(pconfig, chat_id: str, content: str, *, thread_id=None):
     """Post a proactive TheChat bot message through the Hermes platform API."""
-    from gateway.otel import start_span
 
     base_url = str(getattr(pconfig, "extra", {}).get("base_url") or "").rstrip("/")
     token = str(getattr(pconfig, "token", "") or "").strip()
@@ -152,6 +153,7 @@ async def _send_thechat(pconfig, chat_id: str, content: str, *, thread_id=None):
         },
     ) as span:
         try:
+            # health: allow PLC0415 -- obtain the optional HTTP transport only in the outbound fallback
             import httpx
 
             async with httpx.AsyncClient(

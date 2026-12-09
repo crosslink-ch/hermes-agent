@@ -4,18 +4,21 @@ Both sudo processes are direct children of Hermes, preserving ppid timestamps.
 No shell, snapshot or login rc sees the password; auth output is discarded at the
 OS boundary, not redacted after capture. Other transports fail before capture.
 """
+from terminal_backends.local import _make_run_env
+from terminal_backends.environment_output import _pipe_stdin
+from terminal_backends.environment import (
+        _enter_foreground_spawn, _leave_foreground_spawn, _live_foreground, _live_foreground_cond,
+    )
 import subprocess
 import time
 
 from hermes_cli.process_identity import own_process_groups, release_process_groups
-from tools.terminal_tool_sudo import NativeSudoRefused, native_sudo_is_current
+from terminal_backends.sudo import NativeSudoRefused, native_sudo_is_current
 
 _AUTH_TIMEOUT = 15.0
 
 
 def spawn(env, argv, cwd, stdin_data=None, *, authentication=False):
-    from tools.environments.local import _make_run_env
-    from tools.environments.base_output import _pipe_stdin
 
     if not native_sudo_is_current():
         raise NativeSudoRefused("Native sudo was cancelled; command not started.")
@@ -38,9 +41,6 @@ def spawn(env, argv, cwd, stdin_data=None, *, authentication=False):
 
 
 def authenticate(env, argv, password, cwd, timeout):
-    from tools.environments.base import (
-        _enter_foreground_spawn, _leave_foreground_spawn, _live_foreground, _live_foreground_cond,
-    )
 
     if not password or any(c in password for c in "\r\n\x00"):
         raise NativeSudoRefused("Native sudo was cancelled or the password is not a single line.")

@@ -297,7 +297,7 @@ class BotRequestBridge:
         if rejected is not None:
             return rejected
 
-        from tools.approval import register_gateway_settle
+        from approval.gate import register_gateway_settle
 
         armed = register_gateway_settle(session_key, request_id, self._approval_settle_hook(key))
         result = await self._create(pending)
@@ -439,7 +439,7 @@ class BotRequestBridge:
             if choice not in pending.choices:
                 return False, "Hermes did not offer this choice."
             comment = answer.get("comment")
-            from tools.approval import resolve_gateway_approval
+            from approval.gate import resolve_gateway_approval
 
             applied = resolve_gateway_approval(
                 pending.session_key,
@@ -461,7 +461,7 @@ class BotRequestBridge:
                 value = json.dumps(answer["choices"], ensure_ascii=False)
             else:
                 return False, "Hermes could not read this answer."
-            from tools.clarify_gateway import resolve_gateway_clarify
+            from approval.clarify_gateway import resolve_gateway_clarify
 
             applied = resolve_gateway_clarify(pending.local_id, value)
         if not applied:

@@ -9,7 +9,7 @@ import shlex
 
 import pytest
 
-from tools.environments.local import LocalEnvironment
+from terminal_backends.local import LocalEnvironment
 from tools import terminal_tool_sudo as sudo
 
 
@@ -120,7 +120,7 @@ def test_unsupported_shapes_refuse_before_capture_or_execution(tmp_path, synthet
 @pytest.mark.platforms("linux")
 @pytest.mark.parametrize("failure", ["cancel-prompt", "cancel-auth", "timeout", "auth-failed", "expired", "multiline"])
 def test_failed_or_cancelled_auth_never_hands_password_to_command(tmp_path, monkeypatch, failure):
-    from tools.environments import native_sudo
+    from terminal_backends import native_sudo
     executable, started, executed = tmp_path / "sudo", tmp_path / "started", tmp_path / "executed"
     attempted = tmp_path / "attempted"
     executable.write_text(
@@ -160,7 +160,7 @@ def test_failed_or_cancelled_auth_never_hands_password_to_command(tmp_path, monk
 
 
 def test_legacy_configured_password_and_unsupported_native_transports(monkeypatch):
-    from tools.environments.base import BaseEnvironment
+    from terminal_backends.environment import BaseEnvironment
     monkeypatch.delenv("SUDO_PASSWORD", raising=False)
     with sudo.sudo_prompt_scope(lambda: pytest.fail("unsupported transport captured a credential")):
         with pytest.raises(sudo.NativeSudoRefused):

@@ -143,7 +143,7 @@ async def test_actual_executor_scope_native_tool_signed_relay_never_uses_inbox(t
     from agent.vault_backends.bitwarden import BitwardenLoginBackend
     from tools import browser_vault_tool  # registers the native tools
     from tools.registry import registry
-    from tools.thread_context import propagate_context_to_thread
+    from tools.context import propagate_context_to_thread
     from concurrent.futures import ThreadPoolExecutor
     adapter = _adapter()
     adapter._owner_user_id = owner_metadata

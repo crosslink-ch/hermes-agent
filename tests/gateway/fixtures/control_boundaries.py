@@ -91,7 +91,7 @@ async def exercise_control_boundaries(tmp_path, monkeypatch):
         await authority.attach(actor, ref)
         # Crosslink preserves approval FIFO across attached and native surfaces.
         # Refusing a later ID must neither consume the head nor claim it was resolved.
-        with pytest.raises(RuntimeStoreError) as exc:
+        with pytest.raises(AuthorityRefusal) as exc:
             await authority.respond(actor, ref, row['generation'], prompts[1]['prompt_id'], {'choice': 'once'})
         assert exc.value.reason == 'invalid_params'
         assert len((await authority.attach(actor, ref)).prompts) == 2

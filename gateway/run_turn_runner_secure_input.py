@@ -155,7 +155,7 @@ class TurnSecureInput:
 def secure_input_turn_scope(turn, adapter, context, profile_id, home, allowed, owner):
     from agent.vault_backends import unlock
     from tools.skills_tool_setup import secret_capture_scope
-    from tools.terminal_tool_sudo import sudo_prompt_scope
+    from terminal_backends.sudo import sudo_prompt_scope
     prompts = TurnSecureInput(turn, adapter, context, profile_id, home, allowed, owner)
     previous = (unlock.get_code_prompt_callback(), unlock.get_save_login_prompt_callback(), unlock.get_unlock_prompt_callback())
     def unlock_prompt(backend, display):

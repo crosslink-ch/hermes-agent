@@ -6,7 +6,6 @@ formatting, capacity rejection, and crash handling.
 """
 
 import json
-from contextlib import closing
 import os
 import sqlite3
 import subprocess
