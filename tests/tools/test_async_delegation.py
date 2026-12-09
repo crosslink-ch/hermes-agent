@@ -516,25 +516,12 @@ def test_connect_closes_new_connection_when_wal_policy_initialization_fails(
     tmp_path, monkeypatch
 ):
     monkeypatch.setenv("HERMES_HOME", str(tmp_path))
-    real_connect = sqlite3.connect
     opened = []
 
-    class TrackingConnection(sqlite3.Connection):
-        closed_by_connect_guard = False
-
-        def close(self):
-            self.closed_by_connect_guard = True
-            return super().close()
-
-    def tracking_connect(*args, **kwargs):
-        conn = real_connect(*args, factory=TrackingConnection, **kwargs)
+    def fail_wal_policy(conn, *_args, **_kwargs):
         opened.append(conn)
-        return conn
-
-    def fail_wal_policy(*_args, **_kwargs):
         raise RuntimeError("journal policy failed")
 
-    monkeypatch.setattr(sqlite3, "connect", tracking_connect)
     from persistence.sqlite import _holder
     monkeypatch.setattr(_holder, "apply_database_pragmas", fail_wal_policy)
 
@@ -543,7 +530,8 @@ def test_connect_closes_new_connection_when_wal_policy_initialization_fails(
             store.ready()
 
     assert len(opened) == 1
-    assert opened[0].closed_by_connect_guard is True
+    with pytest.raises(sqlite3.ProgrammingError, match="closed database"):
+        opened[0].execute("SELECT 1")
 
 
 def test_real_process_restart_restores_owned_completion_once(tmp_path):
