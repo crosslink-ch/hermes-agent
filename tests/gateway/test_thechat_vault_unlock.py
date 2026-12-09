@@ -243,12 +243,17 @@ else:
             id="op:item", kind="login", label="Shared", origin="https://example.test", created_at="",
             identifier="synthetic@example.test")])
         controls, fills = [], []
-        monkeypatch.setattr(browser_vault_tool, "_focus_bound_origin", lambda *_: "https://example.test")
-        monkeypatch.setattr(browser_vault_tool, "_current_page_origin", lambda *_: "https://example.test")
-        monkeypatch.setattr(browser_vault_tool, "_eval_js", lambda *_: {
-            "success": True, "result": json.dumps(controls)})
-        monkeypatch.setattr(browser_vault_tool, "_eval_js_secret", lambda _task, script: fills.append(script) or {
-            "success": True, "result": json.dumps({"filled": 1})})
+        class Page:
+            def evaluate(self, task_id, expression, *, secret):
+                if not secret:
+                    return "https://example.test" if expression == "window.location.href" else json.dumps(controls)
+                if "reverted" in expression:
+                    return json.dumps({"landed": 1, "reverted": 0, "missing": []})
+                fills.append(expression)
+                return json.dumps({"filled": 1})
+
+        page = Page()
+        monkeypatch.setattr(browser_vault_tool, "_page_backend", lambda _: page)
         class OtherAgent:
             is_interrupted = False
             def run_conversation(self, *_a, **_kw):
@@ -408,8 +413,8 @@ async def test_onepassword_follows_admission_not_thechat_bot_ownership(owner_met
     monkeypatch.setattr(backend, "get_meta", lambda handle: item if handle == item.id else None)
     monkeypatch.setattr("agent.vault_backends.enabled_backends", lambda: [backend])
     monkeypatch.setattr("agent.vault_backends.base.enabled_backends", lambda: [backend])
-    monkeypatch.setattr(tool, "_bound_page_origin", lambda *_: "https://example.test")
-    monkeypatch.setattr(tool, "snapshot_refusal", lambda *_: None)
+    page = SimpleNamespace(evaluate=lambda *_a, **_kw: "https://example.test")
+    monkeypatch.setattr(tool, "_page_backend", lambda _: page)
     fills = []
     monkeypatch.setattr(tool, "_fill_bound_page", lambda _b, handle, *_: fills.append(handle) or '{"success": true}')
     context = _context()
