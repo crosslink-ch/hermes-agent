@@ -184,7 +184,8 @@ async def test_sudo_real_transform_ephemeral_and_opt_in(tmp_path, monkeypatch):
     import os
     from hermes_cli.config import atomic_config_write
     from hermes_constants import get_hermes_home
-    from tools import terminal_tool_sudo as sudo, terminal_tool as terminal
+    from terminal_backends import sudo
+    from tools import terminal_tool as terminal
     value = "  synthetic é sudo "
     adapter = prepare(monkeypatch, {"password": value})
     home = get_hermes_home()

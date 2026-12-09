@@ -10,7 +10,7 @@ import shlex
 import pytest
 
 from terminal_backends.local import LocalEnvironment
-from tools import terminal_tool_sudo as sudo
+from terminal_backends import sudo
 
 
 @pytest.fixture
