@@ -41,8 +41,9 @@ class TestTheChatMenuCommands:
         # Telegram-specific platform commands are excluded for TheChat.
         assert "start" not in names
         assert "topic" not in names
-        # Hyphenated names stay hyphenated (no Telegram-style sanitization).
-        assert "reload-mcp" in names
+        # MCP is a subcommand of /reload, not a separate menu entry.
+        assert "reload" in names and "reload-mcp" not in names
+        assert "mcp" in next(e["argsHint"] for e in menu if e["command"] == "reload")
         assert by_alias_free(menu)
 
     def test_descriptions_within_thechat_limit(self):
@@ -74,6 +75,8 @@ class TestTheChatMenuCommands:
             menu, _hidden = thechat_menu_commands()
 
         by_name = {entry["command"]: entry for entry in menu}
+        # TheChat keeps hyphens instead of applying Telegram-style sanitization.
+        assert "my_skill" not in by_name
         assert by_name["my-skill"]["description"] == "Do skill things"
         assert by_name["my-skill"]["category"] == "Skills"
 

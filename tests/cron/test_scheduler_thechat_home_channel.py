@@ -47,7 +47,7 @@ class TestRunJobSessionPersistence:
         with (
             patch("cron.scheduler._hermes_home", tmp_path),
             patch("cron.scheduler._preflight_job_config", return_value=None),
-            patch("hermes_state_registry.acquire", return_value=fake_db),
+            patch("persistence_assembly.open_persistence", return_value=fake_db),
             patch(
                 "hermes_cli.runtime_provider.resolve_runtime_provider",
                 return_value={
