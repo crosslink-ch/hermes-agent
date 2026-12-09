@@ -22,7 +22,7 @@ same path, and the channel opt-in must survive that.
   (it knows its own id — the user never types a sha).
 * Shown by ``hermes update --install-id`` and the desktop About page.
 * Source installs select an R2 channel name, or use an explicit branch override.
-  Unconfigured official checkouts track ``stable``; forks and mirrors keep ``main``.
+  Official checkouts follow their distribution policy; forks and mirrors keep ``main``.
   Bundles derive their channel from their baked identity, never these records.
   ``external`` installs have no configurable channel; the steward owns updates.
 
@@ -33,6 +33,7 @@ installers and boot paths read it before the full config machinery loads.
 from __future__ import annotations
 
 from pm.environments import install_key, installs_root
+from hermes_cli import distribution
 from hermes_cli.release_channels import validate_name
 from contextlib import contextmanager
 import logging
@@ -245,8 +246,8 @@ def _package_channel(stamp: dict) -> bool:
 def default_channel(project_root: Optional[Path] = None) -> str:
     """The channel an unconfigured install tracks.
 
-    A source checkout of the official repository follows the latest published
-    stable release. Forks, mirrors and checkout-less trees keep following main.
+    Stable-by-default distributions track stable on their own official checkout.
+    Cross-Link, mirrors and checkout-less trees keep following main.
     ``electron-updater`` and ``app-installer`` bundles report their artifact
     channel: a canary artifact tracks canary, every other bundle
     tracks stable. The stamp's ``tag`` is the authority, the same fact
@@ -260,8 +261,8 @@ def default_channel(project_root: Optional[Path] = None) -> str:
     root = Path(project_root) if project_root is not None else install_root()
     stamp = _read_stamp(root)
     if not _package_channel(stamp):
-        # Release-service promotion does not migrate source subscriptions.
-        return CHANNEL_MAIN
+        # The distribution owns source subscription policy, separately from artifact publication.
+        return CHANNEL_STABLE if distribution.SOURCE_STABLE_BY_DEFAULT and _tracks_official_origin(root) else CHANNEL_MAIN
     if stamp.get("source") == "channel-build":
         request = stamp.get("channelBuild")
         if not isinstance(request, dict):

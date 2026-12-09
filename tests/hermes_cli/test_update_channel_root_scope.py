@@ -68,7 +68,13 @@ def isolated_profile_env(tmp_path, monkeypatch):
 @pytest.fixture
 def official_checkout(tmp_path, isolated_profile_env, monkeypatch):
     """Real official-origin git repo at commit 2 (ahead of v0.23.6 at commit 1, 1 behind origin/main at commit 3)."""
-    from hermes_cli import github_api, source_releases
+    from hermes_cli import distribution, github_api, source_check, source_releases
+
+    # This fixture serves the upstream distribution over loopback. Only its policy and
+    # repository are fixture inputs; the real updater still selects, caches and applies.
+    monkeypatch.setattr(distribution, "SOURCE_STABLE_BY_DEFAULT", True)
+    monkeypatch.setattr(source_releases, "OFFICIAL_REPOSITORY", "NousResearch/hermes-agent")
+    monkeypatch.setattr(source_check, "OFFICIAL_REPOSITORY", "NousResearch/hermes-agent")
 
     repo = tmp_path / "hermes-agent"
     repo.mkdir()
@@ -95,8 +101,6 @@ def official_checkout(tmp_path, isolated_profile_env, monkeypatch):
     subprocess.check_call(["git", "clone", "--bare", "--quiet", str(repo), str(bare_origin)])
     git("reset", "--hard", installed_sha)
     git("remote", "add", "origin", _OFFICIAL_URL)
-
-    from hermes_cli import source_check
 
     real_remote_git_run = source_check.remote_git_run
 
