@@ -17,7 +17,7 @@ def _recover_stale_fts_locked(holder: StoreHolder, cursor: sqlite3.Cursor, *, le
 
     include_trigram = False
     try:
-        holder._conn.execute("BEGIN IMMEDIATE")
+        cursor.connection.execute("BEGIN IMMEDIATE")
         marker = cursor.execute(
             "SELECT 1 FROM state_meta WHERE key = ? LIMIT 1",
             (schema.FTS_STALE_KEY,),
@@ -35,7 +35,7 @@ def _recover_stale_fts_locked(holder: StoreHolder, cursor: sqlite3.Cursor, *, le
                 # vtable, just as the marked-stale path below does.
                 pass
             else:
-                holder._conn.rollback()
+                cursor.connection.rollback()
                 holder._fts_stale = False
                 holder._fts_enabled = base_status is True
                 holder._trigram_available = trigram_status is True
@@ -74,11 +74,11 @@ def _recover_stale_fts_locked(holder: StoreHolder, cursor: sqlite3.Cursor, *, le
             "DELETE FROM state_meta WHERE key IN (?, ?)",
             (schema.FTS_STALE_KEY, schema.FTS_REBUILD_DEFERRAL_KEY),
         )
-        holder._conn.commit()
+        cursor.connection.commit()
     except sqlite3.DatabaseError as exc:
         try:
-            if holder._conn.in_transaction:
-                holder._conn.rollback()
+            if cursor.connection.in_transaction:
+                cursor.connection.rollback()
         except sqlite3.Error:
             pass
 
@@ -87,14 +87,14 @@ def _recover_stale_fts_locked(holder: StoreHolder, cursor: sqlite3.Cursor, *, le
         # durably recorded. This also repairs any pre-existing unmarked gap.
         detach_exc = None
         try:
-            holder._conn.execute("BEGIN IMMEDIATE")
+            cursor.connection.execute("BEGIN IMMEDIATE")
             _mark_fts_stale_and_drop_triggers(holder, cursor)
-            holder._conn.commit()
+            cursor.connection.commit()
         except sqlite3.Error as cleanup_exc:
             detach_exc = cleanup_exc
             try:
-                if holder._conn.in_transaction:
-                    holder._conn.rollback()
+                if cursor.connection.in_transaction:
+                    cursor.connection.rollback()
             except sqlite3.Error:
                 pass
 

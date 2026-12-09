@@ -218,21 +218,21 @@ def _detach_stale_fts_if_marked(self, cursor: sqlite3.Cursor) -> bool:
         "SELECT 1 FROM state_meta WHERE key = ? LIMIT 1", (FTS_STALE_KEY,),
     ).fetchone() is None:
         return False
-    self._conn.execute("BEGIN IMMEDIATE")
+    cursor.connection.execute("BEGIN IMMEDIATE")
     try:
         stale = cursor.execute(
             "SELECT 1 FROM state_meta WHERE key = ? LIMIT 1",
             (FTS_STALE_KEY,),
         ).fetchone()
         if stale is None:
-            self._conn.rollback()
+            cursor.connection.rollback()
             return False
         _mark_fts_stale_and_drop_triggers(self, cursor)
-        self._conn.commit()
+        cursor.connection.commit()
         return True
     except BaseException:
-        if self._conn.in_transaction:
-            self._conn.rollback()
+        if cursor.connection.in_transaction:
+            cursor.connection.rollback()
         raise
 
 
