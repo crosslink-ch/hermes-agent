@@ -30,7 +30,7 @@ from agent.memory_provider import spawn_context_thread as _spawn_context_thread
 from agent.secret_scope import get_secret
 from hermes_cli.profiles import _get_default_hermes_home
 from hermes_constants import get_hermes_home
-from hermes_state_common import TITLE_SOURCE_DERIVED, TITLE_SOURCE_LLM
+from persistence.conversation.sessions import TitleSource
 
 from plugins.memory.honcho.client_errors import CONFIG_ERRORS, PROFILE_ERRORS
 from plugins.memory.honcho.client_cache import (
@@ -44,7 +44,7 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 HOST = "hermes"
-_AUTOMATIC_SESSION_TITLE_SOURCES = frozenset({TITLE_SOURCE_DERIVED, TITLE_SOURCE_LLM})
+_AUTOMATIC_SESSION_TITLE_SOURCES = frozenset({TitleSource.DERIVED.value, TitleSource.LLM.value})
 
 
 def _sanitize_url(url: str | None) -> str | None:

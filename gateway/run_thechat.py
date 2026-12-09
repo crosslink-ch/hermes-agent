@@ -2,7 +2,6 @@
 from __future__ import annotations
 import asyncio
 import dataclasses
-import inspect
 import logging
 from datetime import datetime
 from typing import Any, Dict, Optional, Coroutine, cast
@@ -39,17 +38,6 @@ class GatewayTheChatMixin:
         branch_from_thread_id: Optional[str],
     ) -> SessionSource:
         return dataclasses.replace(source, thread_id=branch_from_thread_id or None)
-
-    async def _session_db_call(self, method_name: str, *args: Any, **kwargs: Any) -> Any:
-        """Call a SessionDB method through either the async facade or a sync test double."""
-        session_db = getattr(self, "_session_db", None)
-        if session_db is None:
-            return None
-        method = getattr(session_db, method_name)
-        result = method(*args, **kwargs)
-        if inspect.isawaitable(result):
-            return await result
-        return result
 
     async def _prepare_thechat_branch_route(self, event: MessageEvent, source: SessionSource) -> Any:
         """Start a new TheChat branch thread on a copy of its parent's conversation.
@@ -122,102 +110,38 @@ class GatewayTheChatMixin:
         parent_session_id: str,
         branch_title: Optional[str] = None,
     ) -> Any:
-        session_db = getattr(self, "_session_db", None)
-        if session_db is None:
-            return None
-        parent_session_id = str(parent_session_id or "").strip()
-        if not parent_session_id:
-            return None
-        try:
-            parent_session_id = await self._session_db_call("resolve_resume_session_id", parent_session_id)
-            parent_session_id = str(parent_session_id or "").strip()
-            parent_session = await self._session_db_call("get_session", parent_session_id)
-        except Exception:
-            logger.debug(
-                "Failed to resolve TheChat branch parent %s",
-                parent_session_id,
-                exc_info=True,
-            )
-            return None
-        if not parent_session:
-            logger.debug("TheChat branch parent session not found: %s", parent_session_id)
-            return None
+        from uuid import uuid4
+        from persistence.conversation.messages import ConversationRequest
+        from persistence.conversation.sessions import NewSession, SessionLineageKind
+        from gateway.slash_commands_session import _branch_message
 
+        store = self.persistence
+        if store is None or not parent_session_id:
+            return None
+        parent_session_id = await store.aio.lineage.resolve_resume_target(parent_session_id)
+        parent = await store.aio.sessions.get(parent_session_id) if parent_session_id else None
+        if parent is None:
+            return None
         history = await self.async_session_store.load_transcript(parent_session_id)
         if not history:
-            try:
-                history = await self._session_db_call(
-                    "get_messages_as_conversation",
-                    parent_session_id,
-                    include_ancestors=True,
-                )
-            except Exception:
-                logger.debug(
-                    "Failed to load TheChat branch parent messages for %s",
-                    parent_session_id,
-                    exc_info=True,
-                )
-                history = []
+            rows = await store.aio.messages.read_conversation(parent_session_id, ConversationRequest(include_lineage=True))
+            history = [row.as_openai_message() for row in rows]
         if not history:
             return None
-
-        import uuid as _uuid
-
-        timestamp_str = datetime.now().strftime("%Y%m%d_%H%M%S")
-        new_session_id = f"{timestamp_str}_{_uuid.uuid4().hex[:6]}"
+        new_session_id = f"{datetime.now():%Y%m%d_%H%M%S}_{uuid4().hex[:6]}"
         title = (branch_title or "").strip()
         if not title:
-            current_title = await self._session_db_call("get_session_title", parent_session_id)
-            title = await self._session_db_call("get_next_title_in_lineage", current_title or "branch")
-
+            title = await store.aio.sessions.next_title_in_lineage(parent.title or "branch")
+        await store.aio.sessions.create(NewSession(
+            session_id=new_session_id, source=source.platform.value, session_key=session_key,
+            model=parent.model, parent_session_id=parent_session_id, lineage_kind=SessionLineageKind.BRANCH,
+            user_id=source.user_id, chat_id=source.chat_id, chat_type=source.chat_type, thread_id=source.thread_id,
+            origin=source.to_dict(), system_prompt=parent.system_prompt or None))
+        await store.aio.messages.append_batch(new_session_id, [_branch_message(msg) for msg in history], chunk_rows=500)
         try:
-            await self._session_db_call(
-                "create_session",
-                session_id=new_session_id,
-                source=source.platform.value if source.platform else "gateway",
-                model=(self.config.get("model", {}) or {}).get("default") if isinstance(self.config, dict) else None,
-                model_config={"_branched_from": parent_session_id},
-                parent_session_id=parent_session_id,
-            )
-        except Exception as exc:
-            logger.error("Failed to create TheChat branch session: %s", exc, exc_info=True)
-            return None
-
-        for msg in history:
-            try:
-                await self._session_db_call(
-                    "append_message",
-                    session_id=new_session_id,
-                    role=msg.get("role", "user"),
-                    content=msg.get("content"),
-                    tool_name=msg.get("tool_name") or msg.get("name"),
-                    tool_calls=msg.get("tool_calls"),
-                    tool_call_id=msg.get("tool_call_id"),
-                    finish_reason=msg.get("finish_reason"),
-                    reasoning=msg.get("reasoning"),
-                    reasoning_content=msg.get("reasoning_content"),
-                    reasoning_details=msg.get("reasoning_details"),
-                    codex_reasoning_items=msg.get("codex_reasoning_items"),
-                    codex_message_items=msg.get("codex_message_items"),
-                )
-            except Exception:
-                logger.debug(
-                    "Failed to copy a message into TheChat branch session %s",
-                    new_session_id,
-                    exc_info=True,
-                )
-
-        try:
-            await self._session_db_call("set_session_title", new_session_id, title)
+            await store.aio.sessions.set_title(new_session_id, title)
         except ValueError:
-            # Conflict or validation failure. The message quotes the title, so it stays out.
             logger.debug("TheChat branch session %s keeps no title: it was rejected", new_session_id)
-        except Exception:
-            logger.debug(
-                "Failed to set the title of TheChat branch session %s",
-                new_session_id,
-                exc_info=True,
-            )
 
         if await self.async_session_store.lookup_by_session_key(session_key) is None:
             # A new thread has no route to repoint yet; materialize it, as /branch does for a thread.

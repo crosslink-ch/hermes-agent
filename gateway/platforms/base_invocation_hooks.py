@@ -24,7 +24,8 @@ class InvocationHooksMixin:
         sidecar. Most adapters do not run an HTTP listener, so the default is
         an empty list.
         """
-        return []
+        from gateway.http_routes import catalog_adapter_routes
+        return catalog_adapter_routes(self)
 
     async def send_invocation_progress(
         self,

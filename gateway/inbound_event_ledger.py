@@ -58,7 +58,7 @@ def _initialize(path: Path) -> None:
             return
         conn = _connect(path)
         try:
-            from hermes_state import apply_wal_with_fallback
+            from sqlite_support import apply_wal_with_fallback
 
             apply_wal_with_fallback(conn, db_label="state.db (inbound_event_ledger)")
             conn.execute(

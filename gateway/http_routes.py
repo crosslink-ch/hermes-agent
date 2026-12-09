@@ -112,3 +112,13 @@ def _normalize_path(path: str) -> str:
     if not text:
         return "/"
     return text if text.startswith("/") else f"/{text}"
+
+
+def catalog_adapter_routes(adapter) -> list[dict]:
+    """Listener routes for catalog adapters that predate the manifest hook."""
+    platform = getattr(getattr(adapter, "platform", None), "value", None)
+    if platform == "feishu" and getattr(adapter, "_connection_mode", None) == "webhook":
+        return [loopback_route("feishu-webhook", path=adapter._webhook_path, port=adapter._webhook_port)]
+    if platform == "wecom_callback" and hasattr(adapter, "_path") and hasattr(adapter, "_port"):
+        return [loopback_route("wecom-callback", path=adapter._path, port=adapter._port)]
+    return []

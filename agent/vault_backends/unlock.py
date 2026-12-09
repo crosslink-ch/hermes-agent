@@ -32,6 +32,7 @@ _IDLE_TTL_S = 30 * 60
 
 _callback_tls = threading.local()
 
+# Every prompt below raises VaultPromptUnavailable when no one answered it (see the class).
 UnlockPrompt = Callable[[str, str], str]  # (backend_name, display_name) -> master password ("" = cancelled)
 # (origin, site label) -> {"identifier": str, "password": str} or None when the user declines. The
 # surface owns the masked fields; the tool stores the answer in the local vault and fills at once.
@@ -76,6 +77,12 @@ def set_code_prompt_callback(cb: Optional[CodePrompt]) -> None:
 
 def get_code_prompt_callback() -> Optional[CodePrompt]:
     return getattr(_callback_tls, "code", None)
+
+
+class VaultPromptUnavailable(Exception):
+    """Any vault prompt (unlock, save login, one-time code) raises this when nobody answered it: no
+    client attached, a client without the card (an error response), a timeout. An answered decline stays
+    ``""`` / ``None``, so the tool never blames the user for a prompt they never saw or never answered."""
 
 
 def set_save_login_prompt_callback(cb: Optional[SaveLoginPrompt]) -> None:
@@ -125,7 +132,7 @@ def external_access_allowed(backend: str = "") -> bool:
     if backend == "bitwarden" and _bitwarden_access.get() is not None:
         allowed = _bitwarden_access.get()
     if allowed is None:
-        from tools.approval_context import _get_session_platform
+        from approval.context import _get_session_platform
         return _get_session_platform() != "thechat"
     live = _external_live.get()
     if callable(allowed):
@@ -139,7 +146,7 @@ def set_current_session_id(session_id: Optional[str]) -> None:
 
 
 def get_current_session_id() -> Optional[str]:
-    """The session bound on this thread (``tools.thread_context`` carries it to tool workers)."""
+    """The session bound on this thread (``tools.context`` carries it to tool workers)."""
     return getattr(_current_session_tls, "sid", None)
 
 
@@ -379,7 +386,7 @@ def can_prompt_here(prompt: Optional[Callable] = None, *, backend: str = "") -> 
     if isinstance(prompt, str):
         # A backend name passed positionally would read as an installed prompt and answer True.
         raise TypeError("can_prompt_here() takes the backend name as backend=, not positionally")
-    from tools.approval_context import _no_user_can_answer
+    from approval.context import _no_user_can_answer
     if _no_user_can_answer():
         return False
     supported = _prompt_backends.get()
