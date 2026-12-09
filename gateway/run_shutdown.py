@@ -7,6 +7,11 @@ so ``patch("gateway.run.X")`` keeps intercepting them at call time.
 
 from __future__ import annotations
 
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from gateway.run import GatewayRunner
+
 import asyncio
 import dataclasses
 import json
@@ -1833,7 +1838,7 @@ class GatewayShutdownMixin(GatewaySessionEndMixin, GatewayHomeShutdownNoticeMixi
         _profile_adapters.clear()
         logger.info("Shutdown phase: all adapters disconnected at +%.2fs", ctx.elapsed())
 
-    async def _stop_release_runtime_state(self, ctx: GatewayShutdownMixin._StopContext) -> None:
+    async def _stop_release_runtime_state(self: GatewayRunner, ctx: GatewayShutdownMixin._StopContext) -> None:
         """Cancel background tasks, flush pending messages, clear per-session state, final tool kill."""
         from gateway.run import GatewayRunner
         for _task in list(self._background_tasks):
@@ -2039,7 +2044,7 @@ class GatewayShutdownMixin(GatewaySessionEndMixin, GatewayHomeShutdownNoticeMixi
             "phase_elapsed_s": ctx.elapsed() if ctx.started_at is not None else None,
         }
 
-    async def _stop_impl(self) -> None:
+    async def _stop_impl(self: GatewayRunner) -> None:
         """Run every ``_stop_*`` phase under the thread-based shutdown watchdog."""
         from gateway.run import GatewayRunner
         # Thread-based watchdog (asyncio timeouts cannot recover a frozen loop): dumps stacks and

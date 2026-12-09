@@ -14,7 +14,7 @@ import time
 import uuid
 from collections import OrderedDict
 from dataclasses import dataclass, field
-from typing import Any
+from typing import Any, Generic, Protocol, TypeVar
 
 ALGORITHM = "RSA-OAEP-3072-SHA256+A256GCM"
 REQUEST_LIFETIME_S = 120
@@ -111,14 +111,59 @@ class PendingUnlock:
             return True
 
 
-class VaultUnlockBroker:
+class PendingRecord(Protocol):
+    payload: dict
+    context: dict
+    deadline: float
+
+
+Record = TypeVar("Record", bound=PendingRecord)
+
+
+class RequestBroker(Generic[Record]):
     def __init__(self):
-        self.pending: dict[str, PendingUnlock] = {}
-        self._waiters: dict[str, PendingUnlock] = {}
+        self.pending: dict[str, Record] = {}
+        self._waiters: dict[str, Record] = {}
         self.tombstones: OrderedDict[str, tuple[bytes, float]] = OrderedDict()
         self._lock = threading.RLock()
         self.closed = False
 
+    def _prune(self):
+        now = time.monotonic()
+        for record in list(self.pending.values()):
+            if record.deadline <= now or record.payload["expiresAt"] <= int(time.time() * 1000):
+                self.cancel(record, outcome="expired")
+        for rid, (_, expiry) in list(self.tombstones.items()):
+            if expiry <= now:
+                del self.tombstones[rid]
+
+    def cancel(self, record, *, outcome="cancelled"):
+        with self._lock:
+            won = record.settle(outcome)
+            self.pending.pop(record.payload["requestId"], None)
+            # Even a submitted-but-not-consumed response must not survive a disconnect/finalization.
+            record.take_response()
+            return won
+
+    def release(self, record):
+        with self._lock:
+            self.cancel(record)
+            self._waiters.pop(record.payload["requestId"], None)
+
+    def cancel_invocation(self, invocation_id):
+        with self._lock:
+            for record in list(self._waiters.values()):
+                if record.context["invocation_id"] == invocation_id:
+                    self.cancel(record)
+
+    def close(self):
+        with self._lock:
+            self.closed = True
+            for record in list(self._waiters.values()):
+                self.release(record)
+
+
+class VaultUnlockBroker(RequestBroker[PendingUnlock]):
     def create(self, *, context, profile_id, session_key) -> PendingUnlock:
         from cryptography.hazmat.primitives import serialization
         from cryptography.hazmat.primitives.asymmetric import rsa
@@ -149,15 +194,6 @@ class VaultUnlockBroker:
             self.pending[payload["requestId"]] = record
             self._waiters[payload["requestId"]] = record
         return record
-
-    def _prune(self):
-        now = time.monotonic()
-        for record in list(self.pending.values()):
-            if record.deadline <= now or record.payload["expiresAt"] <= int(time.time() * 1000):
-                self.cancel(record, outcome="expired")
-        for rid, (_, expiry) in list(self.tombstones.items()):
-            if expiry <= now:
-                del self.tombstones[rid]
 
     def resolve(self, payload) -> bool:
         if (not isinstance(payload, dict) or set(payload) != {"type", "interaction"}
@@ -212,28 +248,3 @@ class VaultUnlockBroker:
             while len(self.tombstones) > MAX_REQUESTS:
                 self.tombstones.popitem(last=False)
             return False
-
-    def cancel(self, record, *, outcome="cancelled"):
-        with self._lock:
-            won = record.settle(outcome)
-            self.pending.pop(record.payload["requestId"], None)
-            # Even a submitted-but-not-consumed response must not survive a disconnect/finalization.
-            record.take_response()
-            return won
-
-    def release(self, record):
-        with self._lock:
-            self.cancel(record)
-            self._waiters.pop(record.payload["requestId"], None)
-
-    def cancel_invocation(self, invocation_id):
-        with self._lock:
-            for record in list(self._waiters.values()):
-                if record.context["invocation_id"] == invocation_id:
-                    self.cancel(record)
-
-    def close(self):
-        with self._lock:
-            self.closed = True
-            for record in list(self._waiters.values()):
-                self.release(record)

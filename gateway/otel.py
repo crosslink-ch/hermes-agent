@@ -61,7 +61,7 @@ def configure_tracing(service_name: str = "hermes-gateway") -> None:
     global _configured
     if _configured or trace is None:
         return
-    if not all([OTLPSpanExporter, Resource, TracerProvider, BatchSpanProcessor]):
+    if OTLPSpanExporter is None or Resource is None or TracerProvider is None or BatchSpanProcessor is None:
         return
 
     endpoint = _trace_endpoint()

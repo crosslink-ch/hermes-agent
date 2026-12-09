@@ -18,7 +18,7 @@ import time
 from contextlib import contextmanager, suppress
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import Any, TypeGuard
 
 from agent.redact import redact_sensitive_text, register_redaction_patterns
 from plugins.memory.honcho.client_errors import http_errors
@@ -152,9 +152,9 @@ def _num(value, cast):
     except (TypeError, ValueError):
         return cast(0)
 
-def is_oauth_access_token(value: str | None) -> bool:
+def is_oauth_access_token(value: str | None) -> TypeGuard[str]:
     """True when ``value`` is an OAuth access token (vs a static API key)."""
-    return bool(value) and value.startswith(ACCESS_TOKEN_PREFIX)
+    return isinstance(value, str) and value.startswith(ACCESS_TOKEN_PREFIX)
 
 @dataclass
 class OAuthCredential:

@@ -7,6 +7,11 @@ here never contain an object-store URL.
 """
 from __future__ import annotations
 
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from gateway.platforms.thechat import TheChatAdapter
+
 import asyncio
 import base64
 import hashlib
@@ -119,7 +124,7 @@ class TheChatAttachmentsMixin:
             return min(configured, _ATTACHMENT_MAX_BYTES)
         return _ATTACHMENT_MAX_BYTES
 
-    def _outbound_attachment_size_limit(self) -> int:
+    def _outbound_attachment_size_limit(self: TheChatAdapter) -> int:
         configured = self.config.extra.get("attachment_outbound_max_bytes")
         if configured is None:
             return _ATTACHMENT_OUTBOUND_MAX_BYTES
@@ -213,7 +218,7 @@ class TheChatAttachmentsMixin:
         }
 
     async def _download_inbound_attachments(
-        self,
+        self: TheChatAdapter,
         raw_attachments: Any,
     ) -> tuple[list[str], list[str], list[str]]:
         media_urls: list[str] = []
@@ -282,7 +287,7 @@ class TheChatAttachmentsMixin:
         return media_urls, media_types, media_kinds
 
     async def _download_attachment_bytes(
-        self,
+        self: TheChatAdapter,
         descriptor: dict[str, Any],
     ) -> bytes:
         try:
@@ -295,7 +300,7 @@ class TheChatAttachmentsMixin:
             ) from exc
 
     async def _download_attachment_bytes_impl(
-        self,
+        self: TheChatAdapter,
         descriptor: dict[str, Any],
     ) -> bytes:
         if not self._client:
@@ -474,7 +479,7 @@ class TheChatAttachmentsMixin:
         raise _AttachmentError("Object-store download failed")
 
     async def send_image_file(
-        self,
+        self: TheChatAdapter,
         chat_id: str,
         image_path: str,
         caption: Optional[str] = None,
@@ -494,7 +499,7 @@ class TheChatAttachmentsMixin:
         )
 
     async def send_document(
-        self,
+        self: TheChatAdapter,
         chat_id: str,
         file_path: str,
         caption: Optional[str] = None,
@@ -520,7 +525,7 @@ class TheChatAttachmentsMixin:
         )
 
     async def send_voice(
-        self,
+        self: TheChatAdapter,
         chat_id: str,
         audio_path: str,
         caption: Optional[str] = None,
@@ -540,7 +545,7 @@ class TheChatAttachmentsMixin:
         )
 
     async def send_video(
-        self,
+        self: TheChatAdapter,
         chat_id: str,
         video_path: str,
         caption: Optional[str] = None,
@@ -560,7 +565,7 @@ class TheChatAttachmentsMixin:
         )
 
     async def _send_attachment_file(
-        self,
+        self: TheChatAdapter,
         chat_id: str,
         file_path: str,
         *,
@@ -600,7 +605,7 @@ class TheChatAttachmentsMixin:
         )
 
     async def _send_attachment_file_once(
-        self,
+        self: TheChatAdapter,
         chat_id: str,
         file_path: str,
         *,
@@ -769,7 +774,7 @@ class TheChatAttachmentsMixin:
         return f"hermes-attachment-{digest}"
 
     async def _post_attachment_message(
-        self,
+        self: TheChatAdapter,
         payload: dict[str, Any],
     ) -> httpx.Response:
         assert self._client is not None
@@ -825,7 +830,7 @@ class TheChatAttachmentsMixin:
         return size_bytes, checksum
 
     async def _reserve_attachment(
-        self,
+        self: TheChatAdapter,
         target: dict[str, Any],
         *,
         file_name: str,
@@ -930,7 +935,7 @@ class TheChatAttachmentsMixin:
             await self._discard_attachment(attachment_id)
             raise
 
-    async def _discard_attachment(self, attachment_id: Optional[str]) -> None:
+    async def _discard_attachment(self: TheChatAdapter, attachment_id: Optional[str]) -> None:
         if not attachment_id or not self._client:
             return
         try:
@@ -998,7 +1003,7 @@ class TheChatAttachmentsMixin:
             )
 
     async def _complete_and_wait_for_attachment(
-        self,
+        self: TheChatAdapter,
         attachment_id: str,
     ) -> dict[str, Any]:
         assert self._client is not None

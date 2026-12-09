@@ -151,7 +151,7 @@ def _honcho_json_timeout() -> float | None:
         timeout = None
         if mtime_ns != -1:
             raw, host_block = _ambient_host_block()
-            timeout = _resolve_optional_float(*_HostLookup(host_block, raw).vals("timeout", "requestTimeout"))
+            timeout = _resolve_optional_float(*_HostLookup(host_block, raw or {}).vals("timeout", "requestTimeout"))
         _honcho_json_timeout_memo[path_key] = (mtime_ns, timeout)
         return timeout
     except CONFIG_ERRORS:
@@ -191,7 +191,7 @@ def _refresh_oauth(config: HonchoClientConfig | None, client: Honcho | None = No
             host, path = resolve_active_host(), resolve_config_path()
         token, refreshed = oauth.ensure_fresh_token(path, host)
         if client is None:
-            if token:
+            if token and config is not None:
                 config.api_key = token
         elif refreshed and token and not oauth.apply_token_to_client(client, token) and slot is not None:
             slot.reset()

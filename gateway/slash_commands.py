@@ -5,6 +5,11 @@ the one-off commands.  run.py helpers are imported lazily."""
 
 from __future__ import annotations
 
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from gateway.run import GatewayRunner
+
 import asyncio
 import contextlib
 import dataclasses
@@ -1331,7 +1336,7 @@ class GatewaySlashCommandsMixin(
             return session_key, t(stale_key), []
         return session_key, t(none_key), []
 
-    async def _handle_approve_command(self, event: MessageEvent) -> Optional[str]:
+    async def _handle_approve_command(self: GatewayRunner, event: MessageEvent) -> Optional[str]:
         """Handle /approve — unblock waiting agent thread(s). They block inside approval/gate.py;
         signalling the event resumes them so the command executes inline (same flow as the CLI)."""
         from approval.gate import resolve_gateway_approval
@@ -1354,7 +1359,7 @@ class GatewaySlashCommandsMixin(
         logger.info("User approved %d dangerous command(s) via /approve (%s)", count, choice)
         return await self._deliver_approval_confirmation(event, confirmation_text, "approve")
 
-    async def _handle_deny_command(self, event: MessageEvent) -> str:
+    async def _handle_deny_command(self: GatewayRunner, event: MessageEvent) -> str:
         """Handle /deny — reject pending dangerous command(s) with a definitive BLOCKED result, as in
         the CLI. ``/deny`` denies the oldest; ``/deny all`` denies everything.
 

@@ -244,7 +244,7 @@ class GatewayAdapterLifecycleMixin(GatewaySecondaryReconnectMixin, GatewayHttpMa
         with _log_suppressed(logging.DEBUG, "[Gateway] reaction hook emit failed", exc_info=True):
             await self.hooks.emit(event_name, ctx)
 
-    async def _handle_adapter_fatal_error(self, adapter: BasePlatformAdapter) -> None:
+    async def _handle_adapter_fatal_error(self: GatewayRunner, adapter: BasePlatformAdapter) -> None:
         """React to an adapter failure after startup (retryable → background reconnect queue). Runs
         detached: the notification arrives on the failing adapter's own polling task, which the
         handler's disconnect can cancel mid-flight, stranding the platform half-handled."""
@@ -271,7 +271,7 @@ class GatewayAdapterLifecycleMixin(GatewaySecondaryReconnectMixin, GatewayHttpMa
             "predecessor": adapter,
         }
 
-    def _queue_retryable_fatal_platform(self, adapter: BasePlatformAdapter, delay: float = 0.0) -> bool:
+    def _queue_retryable_fatal_platform(self: GatewayRunner, adapter: BasePlatformAdapter, delay: float = 0.0) -> bool:
         """Queue a retryable fatal adapter for background reconnection (True when newly queued).
 
         Must not await: callers run this BEFORE any disconnect so a wedged close can't strand it.
@@ -315,7 +315,7 @@ class GatewayAdapterLifecycleMixin(GatewaySecondaryReconnectMixin, GatewayHttpMa
         value = getattr(getattr(self, "config", None), "on_all_adapters_down", None)
         return value if value in ON_ALL_ADAPTERS_DOWN_POLICIES else "exit"
 
-    async def _handle_adapter_fatal_error_detached(self, adapter: BasePlatformAdapter) -> None:
+    async def _handle_adapter_fatal_error_detached(self: GatewayRunner, adapter: BasePlatformAdapter) -> None:
         """Run the fatal handler; a platform left stranded (not reconnected, not queued, not
         intentionally disabled) exits the gateway with failure so the service manager restarts it."""
         try:
@@ -377,14 +377,14 @@ class GatewayAdapterLifecycleMixin(GatewaySecondaryReconnectMixin, GatewayHttpMa
                     self._exit_with_failure = True
                     await self.stop()
 
-    def _queue_retryable_best_effort(self, adapter: BasePlatformAdapter, why: str) -> None:
+    def _queue_retryable_best_effort(self: GatewayRunner, adapter: BasePlatformAdapter, why: str) -> None:
         with _log_suppressed(
             logging.DEBUG, "Failed to queue %s after fatal-handler %s",
             adapter.platform.value, why, exc_info=True,
         ):
             self._queue_retryable_fatal_platform(adapter)
 
-    async def _handle_adapter_fatal_error_impl(self, adapter: BasePlatformAdapter) -> None:
+    async def _handle_adapter_fatal_error_impl(self: GatewayRunner, adapter: BasePlatformAdapter) -> None:
         # Snapshot the slot owner first: a stale notification must not touch a healthy platform.
         existing = self.adapters.get(adapter.platform)
         if existing is not None and existing is not adapter:
@@ -653,7 +653,7 @@ class GatewayAdapterLifecycleMixin(GatewaySecondaryReconnectMixin, GatewayHttpMa
                     if not task.done():
                         task.cancel()
 
-    def _on_reconnect_watcher_gave_up(self, name: str = "") -> None:
+    def _on_reconnect_watcher_gave_up(self: GatewayRunner, name: str = "") -> None:
         """Own the reconnect invariant once supervision gives up: while running with queued
         platforms, a watcher is live or a bounded respawn is scheduled (no later event can notice
         a dead watcher). Slow-tier exhaustion logs loudly; deliberately NOT a process restart.
@@ -677,7 +677,7 @@ class GatewayAdapterLifecycleMixin(GatewaySecondaryReconnectMixin, GatewayHttpMa
                 "queue — leaving it down until a platform is queued."
             )
 
-    def _schedule_slow_reconnect_watcher_respawn(self, *, attempt: int) -> None:
+    def _schedule_slow_reconnect_watcher_respawn(self: GatewayRunner, *, attempt: int) -> None:
         """Bounded slow-tier respawn of the reconnect watcher."""
         if attempt >= self._MAX_SLOW_WATCHER_RESPAWNS:
             logger.error(
@@ -706,7 +706,7 @@ class GatewayAdapterLifecycleMixin(GatewaySecondaryReconnectMixin, GatewayHttpMa
 
         self._retain_background_task(asyncio.create_task(_slow_respawn()))
 
-    def _spawn_reconnect_watcher(self, *, on_give_up=None):
+    def _spawn_reconnect_watcher(self: GatewayRunner, *, on_give_up=None):
         """Launch the reconnect watcher. ``on_spawn`` is load-bearing: without it a supervised
         respawn leaves ``_reconnect_watcher_task`` dead and ``_ensure_...`` spawns a second one."""
         self._reconnect_watcher_task = self._spawn_supervised(
@@ -716,7 +716,7 @@ class GatewayAdapterLifecycleMixin(GatewaySecondaryReconnectMixin, GatewayHttpMa
         )
         return self._reconnect_watcher_task
 
-    def _ensure_reconnect_watcher_running(self) -> None:
+    def _ensure_reconnect_watcher_running(self: GatewayRunner) -> None:
         """Respawn a dead reconnect watcher (called on BOTH _queue_retryable_fatal_platform paths:
         the re-fatal of an already-queued platform is the only case that exhausts the budget).
 
@@ -736,7 +736,7 @@ class GatewayAdapterLifecycleMixin(GatewaySecondaryReconnectMixin, GatewayHttpMa
         )
         self._spawn_reconnect_watcher()
 
-    async def _platform_reconnect_watcher(self) -> None:
+    async def _platform_reconnect_watcher(self: GatewayRunner) -> None:
         """Periodically retry failed platforms: backoff 30s → 300s cap, retryable failures retry
         forever (self-heal), non-retryable drop out. Pausing is manual only (``/platforms pause``)."""
         async def _idle(seconds: int, until_queued: bool = False) -> bool:
@@ -836,7 +836,7 @@ class GatewayAdapterLifecycleMixin(GatewaySecondaryReconnectMixin, GatewayHttpMa
             and _platform_has_bot_credential(platform, platform_config)
         )
 
-    async def _reconnect_failed_platform(self, platform, now: float) -> None:
+    async def _reconnect_failed_platform(self: GatewayRunner, platform, now: float) -> None:
         """One watcher pass for a queued platform: gate, attempt, and record the outcome."""
         from gateway.run import _dispose_unused_adapter, _platform_has_bot_credential
         info = self._failed_platforms.get(platform)
@@ -940,7 +940,7 @@ class GatewayAdapterLifecycleMixin(GatewaySecondaryReconnectMixin, GatewayHttpMa
         self._sync_voice_mode_state_to_adapter(adapter)
         self._bind_voice_input_callback(adapter)
 
-    async def _install_reconnected_adapter(self, platform, adapter) -> None:
+    async def _install_reconnected_adapter(self: GatewayRunner, platform, adapter) -> None:
         """Publish a freshly reconnected primary adapter and replay what it missed while down."""
         self._publish_primary_adapter(platform, adapter)
         self.delivery_router.adapters = self.adapters
@@ -1484,7 +1484,7 @@ class GatewayAdapterLifecycleMixin(GatewaySecondaryReconnectMixin, GatewayHttpMa
         return await self._connect_staged_profile_adapters(batch, claimed)
 
     def _wire_adapter_handlers(
-        self, adapter: BasePlatformAdapter, *, message_handler=None, fatal_error_handler=None,
+        self: GatewayRunner, adapter: BasePlatformAdapter, *, message_handler=None, fatal_error_handler=None,
         busy_session_handler=None, authorization_check=None, platform_event_handler=None,
         busy_text_mode: Optional[str] = None, busy_text_timing: Optional[tuple[float, float]] = None,
         human_delay: Optional[tuple[int, int]] | object = _UNSET,
@@ -1514,7 +1514,7 @@ class GatewayAdapterLifecycleMixin(GatewaySecondaryReconnectMixin, GatewayHttpMa
         adapter._human_delay_range_ms = resolved_delay if isinstance(resolved_delay, tuple) else None
 
     def _configure_profile_adapter(
-        self, adapter: BasePlatformAdapter, profile_name: str, platform: Platform
+        self: GatewayRunner, adapter: BasePlatformAdapter, profile_name: str, platform: Platform
     ) -> None:
         """Install the profile-scoped handlers shared by startup and reconnect."""
         # Runtime status is process-scoped: key on profile:platform so health shows WHICH secondary failed.

@@ -1,5 +1,10 @@
 """Invocation-scoped structured tool progress for gateway transports."""
 from __future__ import annotations
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from gateway.run_turn_runner import TurnRunner
+
 import json
 import logging
 import re
@@ -33,7 +38,7 @@ class StructuredProgressMixin:
             logger.debug("structured progress value is not JSON-safe", exc_info=True)
             return str(value)
 
-    def bind_structured_progress(self) -> None:
+    def bind_structured_progress(self: TurnRunner) -> None:
         """Use the status adapter for structured activity when it implements that rail."""
         from gateway.platforms.base import BasePlatformAdapter
         turn_ctx = self._ctx
@@ -44,7 +49,7 @@ class StructuredProgressMixin:
             is not BasePlatformAdapter.send_invocation_progress
         )
 
-    def _schedule_structured_progress(self, event: dict[str, Any]) -> None:
+    def _schedule_structured_progress(self: TurnRunner, event: dict[str, Any]) -> None:
         ctx = self._ctx
         if (
             not ctx._structured_progress_adapter
@@ -64,7 +69,7 @@ class StructuredProgressMixin:
         )
 
     def _record_structured_tool_progress(
-        self,
+        self: TurnRunner,
         event_type: str,
         tool_name: str | None = None,
         preview: str | None = None,
@@ -91,7 +96,7 @@ class StructuredProgressMixin:
             )
 
     def _structured_tool_start_callback_sync(
-        self,
+        self: TurnRunner,
         tool_call_id: str,
         function_name: str,
         function_args: dict,
@@ -118,7 +123,7 @@ class StructuredProgressMixin:
         )
 
     def _structured_tool_complete_callback_sync(
-        self,
+        self: TurnRunner,
         tool_call_id: str,
         function_name: str,
         function_args: dict,
@@ -147,7 +152,7 @@ class StructuredProgressMixin:
             }
         )
 
-    def tool_start_callback(self, call_id, tool_name, args) -> None:
+    def tool_start_callback(self: TurnRunner, call_id, tool_name, args) -> None:
         """Fan one tool-start event out to structured progress and voice ack."""
         if self._ctx._structured_progress_supported:
             self._structured_tool_start_callback_sync(call_id, tool_name, args)

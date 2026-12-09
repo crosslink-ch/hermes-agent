@@ -35,6 +35,7 @@ from gateway.shutdown_watchdog import (
 from typing import TYPE_CHECKING, Any, Dict, Optional, Tuple
 
 if TYPE_CHECKING:
+    from gateway.run import GatewayRunner
     from gateway.status_report.reporter import StatusReporter
 
 # Log-record parity with the origin module.
@@ -915,7 +916,7 @@ class GatewayStartupMixin:
                     _sigusr2, file=self._open_faulthandler_log(), all_threads=True, chain=False,
                 )
 
-    async def _start_log_startup_environment(self) -> None:
+    async def _start_log_startup_environment(self: GatewayRunner) -> None:
         """Bind the gateway loop, disarm the startup watchdog, and log the startup environment."""
         try:
             self._gateway_loop = asyncio.get_running_loop()
@@ -1688,7 +1689,7 @@ class GatewayStartupMixin:
         except Exception:
             logger.debug("Final startup runtime-status flush failed", exc_info=True)
 
-    async def start(self) -> bool:
+    async def start(self: GatewayRunner) -> bool:
         """Start the gateway and all configured platform adapters."""
         try:
             return await self._start_impl()
@@ -1697,7 +1698,7 @@ class GatewayStartupMixin:
             # diagnostic snapshot once, instead of flushing at each return.
             await self._start_flush_runtime_status()
 
-    async def _start_impl(self) -> bool:
+    async def _start_impl(self: GatewayRunner) -> bool:
         logger.info("Starting Hermes Gateway...")
         await self._note_boot_platform_signature()  # before boot builds adapters from the config it read
         self._start_install_faulthandler()

@@ -8,6 +8,7 @@ from typing import TYPE_CHECKING, Any, Optional
 from gateway.platforms.event import MessageEvent, MessageType, ProcessingOutcome
 
 if TYPE_CHECKING:  # annotation only; base imports this module
+    from gateway.platforms.base import BasePlatformAdapter
     from gateway.platforms.base import SendResult
 
 # Log-record parity with the origin module.
@@ -42,7 +43,7 @@ class InvocationHooksMixin:
         from gateway.platforms.base import SendResult
         return SendResult(success=False, error="Not supported")
 
-    async def _dispatch_inline_with_processing_lifecycle(self, event: MessageEvent, session_key: str, cmd: str | None = None) -> None:
+    async def _dispatch_inline_with_processing_lifecycle(self: BasePlatformAdapter, event: MessageEvent, session_key: str, cmd: str | None = None) -> None:
         """Close the bypass event's invocation without releasing the active turn's guard."""
         if not self._message_handler:
             return
@@ -58,7 +59,7 @@ class InvocationHooksMixin:
         )
 
     async def _complete_absorbed_active_session_event(
-        self,
+        self: BasePlatformAdapter,
         event: MessageEvent,
         session_key: str,
     ) -> None:

@@ -179,7 +179,7 @@ def _bind_loopback_server() -> tuple[HTTPServer, dict[str, str]]:
             error = captured["error"]
             self.wfile.write(_CALLBACK_ERROR_HTML.format(error=html.escape(error)).encode() if error else _CALLBACK_HTML)
 
-        def log_message(self, *args):  # silence stdlib request logging
+        def log_message(self, format, *args):  # silence stdlib request logging
             return
 
     try:
@@ -207,7 +207,7 @@ def capture_loopback_code(server: HTTPServer, captured: dict[str, str], *, timeo
 
 def authorize_via_loopback(
     *, config_path: Path | None = None, host: str | None = None, source: str | None = None,
-    apply_config: bool = True, open_url: Callable[[str], None] | None = None, timeout: float = 300.0,
+    apply_config: bool = True, open_url: Callable[[str], object] | None = None, timeout: float = 300.0,
 ) -> oauth.OAuthCredential:
     """Full loopback flow: open browser → capture code → exchange → persist. ``open_url`` (default: system
     browser) always receives the authorize URL, so a CLI caller can print it for browserless setups."""
@@ -335,7 +335,7 @@ def poll_for_token(
 def authorize_via_device_code(
     *, config_path: Path | None = None, host: str | None = None, source: str | None = None,
     apply_config: bool = True, display: Callable[[DeviceCode], None] | None = None,
-    open_url: Callable[[str], None] | None = None, on_poll: Callable[[], None] | None = None,
+    open_url: Callable[[str], object] | None = None, on_poll: Callable[[], None] | None = None,
     sleep: Callable[[float], None] = time.sleep,
 ) -> oauth.OAuthCredential:
     """Full device flow: request codes → show user code → poll → persist. ``open_url`` (if given) receives
@@ -409,7 +409,7 @@ def _set_status(status: FlowStatus, state: str, detail: str = "") -> None:
 def start_loopback_flow_background(
     *, config_path: Path | None = None, host: str | None = None, source: str = "hermes-desktop",
     timeout: float = 300.0,
-) -> dict[str, str]:
+) -> dict[str, object]:
     """Launch the loopback flow in a daemon thread; returns the initial status.
     Idempotent while pending, so a double-click can't open two tabs / bind :8765 twice."""
     global _flow_thread

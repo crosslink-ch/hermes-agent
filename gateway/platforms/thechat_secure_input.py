@@ -17,7 +17,7 @@ from dataclasses import dataclass, field
 from typing import Any, Callable
 
 from gateway.platforms.thechat_vault import (
-    ALGORITHM, MAX_REQUESTS, VaultUnlockBroker, VaultUnlockError, _b64, _token, _uuid,
+    ALGORITHM, MAX_REQUESTS, RequestBroker, VaultUnlockError, _b64, _token, _uuid,
 )
 
 REQUEST_LIFETIME_S = 120
@@ -85,7 +85,7 @@ class PendingInput:
             return True
 
 
-class SecureInputBroker(VaultUnlockBroker):
+class SecureInputBroker(RequestBroker[PendingInput]):
     def create(self, *, context, profile_id, session_key, prompt_kind, target, authorized):
         from cryptography.hazmat.primitives import serialization
         from cryptography.hazmat.primitives.asymmetric import rsa
@@ -106,7 +106,7 @@ class SecureInputBroker(VaultUnlockBroker):
         if not authorized():
             raise SecureInputError()
         private = rsa.generate_private_key(public_exponent=65537, key_size=3072)
-        payload = dict(version=3, requestId=str(uuid.uuid4()), sessionKey=session_key,
+        payload: dict[str, Any] = dict(version=3, requestId=str(uuid.uuid4()), sessionKey=session_key,
                        profileId=profile_id, requesterUserId=requester, promptKind=prompt_kind,
                        fields=list(PROMPT_FIELDS[prompt_kind]), target=target, nonce=secrets.token_urlsafe(32),
                        expiresAt=int(time.time() * 1000) + REQUEST_LIFETIME_S * 1000, algorithm=ALGORITHM,

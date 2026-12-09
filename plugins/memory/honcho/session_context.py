@@ -2,6 +2,11 @@
 
 from __future__ import annotations
 
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from plugins.memory.honcho.session import HonchoSessionManager
+
 import logging
 import re
 from typing import Any, Callable
@@ -57,12 +62,12 @@ class SessionContextMixin:
             logger.log(level, msg, *args, e, exc_info=is_unexpected(e))
             return default
 
-    def _guarded_authed(self, label: str, fn: Callable[[], Any], default: Any, level: int, msg: str, *args: Any) -> Any:
+    def _guarded_authed(self: HonchoSessionManager, label: str, fn: Callable[[], Any], default: Any, level: int, msg: str, *args: Any) -> Any:
         """``_guarded`` around ``_authed_call(label, fn)`` (401 -> forced refresh + one retry)."""
         return self._guarded(lambda: self._authed_call(label, fn), default, level, msg, *args)
 
     def _guarded_session(
-        self, session_key: str, fn: Callable[[Any], Any], default: Any, level: int, msg: str, *args: Any,
+        self: HonchoSessionManager, session_key: str, fn: Callable[[Any], Any], default: Any, level: int, msg: str, *args: Any,
     ) -> Any:
         """``_guarded`` over ``fn(session)`` for the cached session; ``default`` when no session is cached."""
         session = self._cached_session(session_key)
@@ -78,7 +83,7 @@ class SessionContextMixin:
         """SDK peer getters take ``target=`` only when observing another peer."""
         return {} if target is None else {"target": target}
 
-    def _fetch_peer_card(self, peer_id: str, *, target: str | None = None) -> list[str]:
+    def _fetch_peer_card(self: HonchoSessionManager, peer_id: str, *, target: str | None = None) -> list[str]:
         """Fetch a peer card from the peer object (session.context() can return an empty card)."""
         def _get_card() -> Any:
             peer = self._get_or_create_peer(peer_id)
@@ -88,7 +93,7 @@ class SessionContextMixin:
         return self._normalize_card(self._authed_call("peer card fetch", _get_card))
 
     def _fetch_peer_context(
-        self, peer_id: str, search_query: str | None = None, *, target: str | None = None,
+        self: HonchoSessionManager, peer_id: str, search_query: str | None = None, *, target: str | None = None,
     ) -> dict[str, Any]:
         """Fetch representation + peer card from a peer object; when peer.context() leaves either
         empty, fall back to the dedicated representation / card getters. Raises HonchoAuthError when
@@ -116,13 +121,13 @@ class SessionContextMixin:
             )
         return {"representation": representation, "card": card}
 
-    def _peer_context_strings(self, peer_id: str, search_query: str | None = None, *, target: str | None = None):
+    def _peer_context_strings(self: HonchoSessionManager, peer_id: str, search_query: str | None = None, *, target: str | None = None):
         """``_fetch_peer_context`` flattened to ``(representation, newline-joined card)`` for prompt injection."""
         ctx = self._fetch_peer_context(peer_id, search_query, target=target)
         return ctx["representation"], "\n".join(ctx["card"])
 
     def get_prefetch_context(
-        self, session_key: str, user_message: str | None = None, *, current_query_only: bool = False,
+        self: HonchoSessionManager, session_key: str, user_message: str | None = None, *, current_query_only: bool = False,
     ) -> dict[str, str]:
         """Pre-fetch user + AI peer context (representation, card) plus the session summary.
         ``user_message`` is passed as search_query so Honcho returns topic-relevant conclusions.
@@ -178,7 +183,7 @@ class SessionContextMixin:
                 logger.log(level, msg, e)
         return result
 
-    def get_session_context(self, session_key: str, peer: str = "user") -> dict[str, Any]:
+    def get_session_context(self: HonchoSessionManager, session_key: str, peer: str = "user") -> dict[str, Any]:
         """Fetch session-level context (summary, representation, card, recent messages).
         Raises HonchoAuthError so callers can tell rejected credentials from no context."""
         session = self._cached_session(session_key)
@@ -213,7 +218,7 @@ class SessionContextMixin:
             return result
         return self._guarded(_fetch, {}, logging.DEBUG, "Session context fetch failed: %s")
 
-    def get_peer_card(self, session_key: str, peer: str = "user") -> list[str]:
+    def get_peer_card(self: HonchoSessionManager, session_key: str, peer: str = "user") -> list[str]:
         """Fetch a peer card (curated facts, no LLM). [] if unavailable; raises HonchoAuthError."""
         def _fetch(session: Any) -> list[str]:
             observer_peer_id, target_peer_id = self._resolve_observer_target(session, peer)
@@ -222,7 +227,7 @@ class SessionContextMixin:
             return card or (self._fetch_peer_card(target_peer_id) if target_peer_id else [])
         return self._guarded_session(session_key, _fetch, [], logging.DEBUG, "Failed to fetch peer card from Honcho: %s")
 
-    def search_context(self, session_key: str, query: str, max_tokens: int = 800, peer: str = "user") -> str:
+    def search_context(self: HonchoSessionManager, session_key: str, query: str, max_tokens: int = 800, peer: str = "user") -> str:
         """Hybrid search over raw messages visible from ``peer``'s perspective, all sessions. Snippets
         accumulate until ``max_tokens`` (~4 chars/token) is exhausted. Returns "" when nothing matches;
         raises HonchoAuthError on rejected credentials."""
@@ -268,13 +273,13 @@ class SessionContextMixin:
                 break
         return "\n\n".join(lines)
 
-    def _conclusions_scope(self, session: Any, target_peer_id: str) -> Any:
+    def _conclusions_scope(self: HonchoSessionManager, session: Any, target_peer_id: str) -> Any:
         """ConclusionScope for observing target_peer_id; shared by create/delete/list."""
         ai_observes = target_peer_id == session.assistant_peer_id or self._ai_observes_others(session)
         observer = self._get_or_create_peer(session.assistant_peer_id if ai_observes else target_peer_id)
         return observer.conclusions_of(target_peer_id)
 
-    def create_conclusion(self, session_key: str, content: str, peer: str = "user") -> bool:
+    def create_conclusion(self: HonchoSessionManager, session_key: str, content: str, peer: str = "user") -> bool:
         """Write a conclusion (durable fact) about ``peer`` back to Honcho."""
         if not content or not content.strip():
             return False
@@ -294,7 +299,7 @@ class SessionContextMixin:
             return True
         return self._guarded(_create, False, logging.ERROR, "Failed to create conclusion: %s")
 
-    def delete_conclusion(self, session_key: str, conclusion_id: str, peer: str = "user") -> bool:
+    def delete_conclusion(self: HonchoSessionManager, session_key: str, conclusion_id: str, peer: str = "user") -> bool:
         """Delete a conclusion by ID. Use only for PII removal."""
         def _delete(session: Any) -> bool:
             target_peer_id = self._resolve_peer_id(session, peer)
@@ -307,7 +312,7 @@ class SessionContextMixin:
             session_key, _delete, False, logging.ERROR, "Failed to delete conclusion %s: %s", conclusion_id,
         )
 
-    def list_conclusions(self, session_key: str, query: str | None = None, peer: str = "user", limit: int = 20):
+    def list_conclusions(self: HonchoSessionManager, session_key: str, query: str | None = None, peer: str = "user", limit: int = 20):
         """List (or semantically search with ``query``) conclusions as {"id", "content"} dicts."""
         def _list(session: Any) -> list[dict]:
             target_peer_id = self._resolve_peer_id(session, peer)
@@ -320,7 +325,7 @@ class SessionContextMixin:
             return [{"id": c.id, "content": c.content} for c in self._authed_call("conclusion list", _fetch)]
         return self._guarded_session(session_key, _list, [], logging.DEBUG, "Honcho list_conclusions failed: %s")
 
-    def set_peer_card(self, session_key: str, card: list[str], peer: str = "user") -> list[str] | None:
+    def set_peer_card(self: HonchoSessionManager, session_key: str, card: list[str], peer: str = "user") -> list[str] | None:
         """Replace a peer's card. Returns the updated card, or None on failure."""
         def _update(session: Any) -> list[str] | None:
             observer_peer_id, target_peer_id = self._resolve_observer_target(session, peer)
@@ -336,7 +341,7 @@ class SessionContextMixin:
             return result
         return self._guarded_session(session_key, _update, None, logging.ERROR, "Failed to set peer card: %s")
 
-    def seed_ai_identity(self, session_key: str, content: str, source: str = "manual") -> bool:
+    def seed_ai_identity(self: HonchoSessionManager, session_key: str, content: str, source: str = "manual") -> bool:
         """Seed the AI peer's representation from text (SOUL.md, exported chats, ...), sent as an
         assistant-peer message so Honcho's reasoning model incorporates it. Unlike the other
         operations, auth failures are logged and swallowed here too."""
@@ -362,7 +367,7 @@ class SessionContextMixin:
             logger.error("Failed to seed AI identity: %s", e, exc_info=is_unexpected(e))
             return False
 
-    def get_ai_representation(self, session_key: str) -> dict[str, str]:
+    def get_ai_representation(self: HonchoSessionManager, session_key: str) -> dict[str, str]:
         """Fetch the AI peer's representation + card ("" values if unavailable)."""
         def _fetch(session: Any) -> dict[str, str]:
             rep, card = self._peer_context_strings(session.assistant_peer_id, target=session.assistant_peer_id)
@@ -373,7 +378,7 @@ class SessionContextMixin:
         )
 
     def dialectic_query(
-        self, session_key: str, query: str, reasoning_level: str | None = None, peer: str = "user",
+        self: HonchoSessionManager, session_key: str, query: str, reasoning_level: str | None = None, peer: str = "user",
         apply_injection_cap: bool = True, raise_errors: bool = False,
     ) -> str:
         """Ask Honcho's dialectic endpoint about a peer (LLM on the backend; run off-thread).
@@ -392,7 +397,9 @@ class SessionContextMixin:
         made auth errors, timeouts, and genuinely-empty answers indistinguishable).
         """
         session = self._cached_session(session_key)
-        target_peer_id = self._resolve_peer_id(session, peer) if session else None
+        if session is None:
+            return ""
+        target_peer_id = self._resolve_peer_id(session, peer)
         if target_peer_id is None:
             return ""
         if len(query) > self._dialectic_max_input_chars:

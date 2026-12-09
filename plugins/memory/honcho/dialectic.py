@@ -2,6 +2,11 @@
 
 from __future__ import annotations
 
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from plugins.memory.honcho import HonchoMemoryProvider
+
 import logging
 import re
 import threading
@@ -48,7 +53,7 @@ class DialecticMixin:
     # Turn-1 budgets: session init + base retrieval share the first; dialectic gets the second.
     _FIRST_TURN_BASE_TIMEOUT, _FIRST_TURN_DIALECTIC_CAP = 3.0, 2.0
 
-    def _thread_is_live(self) -> bool:
+    def _thread_is_live(self: HonchoMemoryProvider) -> bool:
         """Thread-alive guard that treats threads past the stale threshold as dead."""
         if not self._prefetch_thread or not self._prefetch_thread.is_alive():
             return False
@@ -60,12 +65,12 @@ class DialecticMixin:
             return False
         return True
 
-    def _effective_cadence(self) -> int:
+    def _effective_cadence(self: HonchoMemoryProvider) -> int:
         """Cadence plus empty-streak backoff, capped at _BACKOFF_MAX × base."""
         cadence, streak = self._dialectic_cadence, self._dialectic_empty_streak
         return min(cadence + streak, cadence * self._BACKOFF_MAX) if streak > 0 else cadence
 
-    def _note_dialectic_failure(self, exc: BaseException) -> None:
+    def _note_dialectic_failure(self: HonchoMemoryProvider, exc: BaseException) -> None:
         """Widen the empty-streak backoff after a failed cycle; auth failures are exempt
         because waiting cannot fix a dead token."""
         from plugins.memory.honcho.session import HonchoAuthError
@@ -75,7 +80,7 @@ class DialecticMixin:
         self._dialectic_empty_streak += 1
 
     def _spawn_dialectic(
-        self, query: str, *, thread_name: str, fired_at: int, log_label: str, use_query_rewrite: bool = True,
+        self: HonchoMemoryProvider, query: str, *, thread_name: str, fired_at: int, log_label: str, use_query_rewrite: bool = True,
     ) -> threading.Thread:
         """Start a background dialectic run that publishes into the pending-result slot. Only a
         non-empty result advances ``_last_dialectic_turn`` (so empty returns retry next turn) and
@@ -102,7 +107,7 @@ class DialecticMixin:
         self._prefetch_thread = thread
         return thread
 
-    def _consume_pending_dialectic(self) -> str:
+    def _consume_pending_dialectic(self: HonchoMemoryProvider) -> str:
         """Pop the pending dialectic result, or "" when none is ready or it is stale."""
         with self._prefetch_lock:
             dialectic_result, fired_at = self._prefetch_result, self._prefetch_result_fired_at
@@ -114,7 +119,7 @@ class DialecticMixin:
             return ""
         return dialectic_result if (dialectic_result and dialectic_result.strip()) else ""
 
-    def _apply_reasoning_heuristic(self, base: str, query: str) -> str:
+    def _apply_reasoning_heuristic(self: HonchoMemoryProvider, base: str, query: str) -> str:
         """Scale ``base`` up by query length (+1 at >=120 chars, +2 at >=400), clamped at reasoning_level_cap."""
         if not self._reasoning_heuristic or not query or base not in self._LEVEL_ORDER:
             return base
@@ -123,7 +128,7 @@ class DialecticMixin:
         cap_idx = self._LEVEL_ORDER.index(self._reasoning_level_cap)
         return self._LEVEL_ORDER[min(self._LEVEL_ORDER.index(base) + bump, cap_idx)]
 
-    def _resolve_pass_level(self, pass_idx: int, query: str = "") -> str:
+    def _resolve_pass_level(self: HonchoMemoryProvider, pass_idx: int, query: str = "") -> str:
         """Reasoning level for a pass: explicit dialecticDepthLevels win, then the
         proportional table, then the base level scaled by the length heuristic."""
         if self._dialectic_depth_levels and pass_idx < len(self._dialectic_depth_levels):
@@ -163,7 +168,7 @@ class DialecticMixin:
         structured = "\n" in result and bool("##" in result or "•" in result or _STRUCTURE_RE.search(result))
         return structured or len(result.strip()) > 300
 
-    def _run_dialectic_depth(self, query: str, *, use_query_rewrite: bool = True) -> str:
+    def _run_dialectic_depth(self: HonchoMemoryProvider, query: str, *, use_query_rewrite: bool = True) -> str:
         """Run up to dialecticDepth .chat() passes, bailing early once a pass returns
         strong signal. Returns the last non-empty result."""
         if not self._manager or not self._session_key:

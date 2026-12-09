@@ -1,5 +1,10 @@
 """TheChat session intent and scoped asynchronous title publishing."""
 from __future__ import annotations
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from gateway.run import GatewayRunner
+
 import asyncio
 import dataclasses
 import logging
@@ -39,7 +44,7 @@ class GatewayTheChatMixin:
     ) -> SessionSource:
         return dataclasses.replace(source, thread_id=branch_from_thread_id or None)
 
-    async def _prepare_thechat_branch_route(self, event: MessageEvent, source: SessionSource) -> Any:
+    async def _prepare_thechat_branch_route(self: GatewayRunner, event: MessageEvent, source: SessionSource) -> Any:
         """Start a new TheChat branch thread on a copy of its parent's conversation.
 
         Runs on the inbound message before admission: the session authority reserves the thread's
@@ -65,7 +70,7 @@ class GatewayTheChatMixin:
             return await self._branch_new_thechat_thread(source, session_key, session_intent)
 
     async def _branch_new_thechat_thread(
-        self,
+        self: GatewayRunner,
         source: SessionSource,
         session_key: str,
         session_intent: dict[str, Any],
@@ -103,7 +108,7 @@ class GatewayTheChatMixin:
         return branched
 
     async def _branch_session_from_parent(
-        self,
+        self: GatewayRunner,
         *,
         source: SessionSource,
         session_key: str,
@@ -111,6 +116,7 @@ class GatewayTheChatMixin:
         branch_title: Optional[str] = None,
     ) -> Any:
         from uuid import uuid4
+        from persistence.core.identity import SessionId
         from persistence.conversation.messages import ConversationRequest
         from persistence.conversation.sessions import NewSession, SessionLineageKind
         from gateway.slash_commands_session import _branch_message
@@ -133,7 +139,7 @@ class GatewayTheChatMixin:
         if not title:
             title = await store.aio.sessions.next_title_in_lineage(parent.title or "branch")
         await store.aio.sessions.create(NewSession(
-            session_id=new_session_id, source=source.platform.value, session_key=session_key,
+            session_id=SessionId(new_session_id), source=source.platform.value, session_key=session_key,
             model=parent.model, parent_session_id=parent_session_id, lineage_kind=SessionLineageKind.BRANCH,
             user_id=source.user_id, chat_id=source.chat_id, chat_type=source.chat_type, thread_id=source.thread_id,
             origin=source.to_dict(), system_prompt=parent.system_prompt or None))
@@ -154,7 +160,7 @@ class GatewayTheChatMixin:
         return switched
 
     def _make_thechat_session_title_callback(
-        self,
+        self: GatewayRunner,
         source: SessionSource,
         *,
         event_message_id: Optional[str] = None,
@@ -215,7 +221,7 @@ class GatewayTheChatMixin:
         return _callback
 
     def _schedule_thechat_session_title_update(
-        self,
+        self: GatewayRunner,
         source: SessionSource,
         title: str,
         *,

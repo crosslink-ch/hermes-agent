@@ -18,11 +18,16 @@ from terminal_backends.sudo import NativeSudoRefused, native_sudo_is_current
 _AUTH_TIMEOUT = 15.0
 
 
+class _NativeChild(subprocess.Popen[str]):
+    _hermes_pgid: int
+    _hermes_owned_pgid: int | None
+
+
 def spawn(env, argv, cwd, stdin_data=None, *, authentication=False):
 
     if not native_sudo_is_current():
         raise NativeSudoRefused("Native sudo was cancelled; command not started.")
-    proc = subprocess.Popen(
+    proc = _NativeChild(
         # detached-spawn: ok — owned via own_process_groups right below
         argv, cwd=cwd, env=_make_run_env(env.env), start_new_session=True,
         stdin=subprocess.PIPE if stdin_data is not None else subprocess.DEVNULL,

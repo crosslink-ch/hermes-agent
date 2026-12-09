@@ -2,6 +2,11 @@
 
 from __future__ import annotations
 
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from plugins.memory.honcho.session import HonchoSessionManager
+
 import logging
 from pathlib import Path
 
@@ -19,7 +24,7 @@ _MEMORY_FILES = (
 
 
 class SessionMigrationMixin:
-    def migrate_memory_files(self, session_key: str, memory_dir: str) -> bool:
+    def migrate_memory_files(self: HonchoSessionManager, session_key: str, memory_dir: str) -> bool:
         """Upload MEMORY.md / USER.md / SOUL.md to Honcho when it activates on an instance with
         locally consolidated memory; skips missing/empty files. True if at least one uploaded."""
         memory_path = Path(memory_dir)

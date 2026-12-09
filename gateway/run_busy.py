@@ -172,7 +172,7 @@ class GatewayBusySessionMixin:
         return MessageEvent(text=text, source=pinned_source, channel_prompt=prompt,
                             user_id=getattr(actor, "user_id", None), user_name=getattr(actor, "user_name", None))
 
-    def _leftover_steer_event(self, adapter, session_key, source, result, text, *, required=False):
+    def _leftover_steer_event(self: GatewayRunner, adapter, session_key, source, result, text, *, required=False):
         """Move only the folds the model worker returned unread. Compare whole origin-stamped
         inputs, not substrings of message bodies (a steer can quote an earlier steer)."""
         if session_key and getattr(adapter, 'completes_folded_inputs', False) is True:
@@ -216,7 +216,7 @@ class GatewayBusySessionMixin:
         return None
 
     def _defer_past_exhaustion_reset(
-        self, result: Any, adapter: Any, source: SessionSource, session_key: str, pending_event: MessageEvent,
+        self: GatewayRunner, result: Any, adapter: Any, source: SessionSource, session_key: str, pending_event: MessageEvent,
     ) -> None:
         """Leave the post-turn drain to the fresh session after a compression-exhausted turn.
 
@@ -233,7 +233,7 @@ class GatewayBusySessionMixin:
         logger.info("Deferring queued follow-up for session %s until after its compression-exhausted reset", session_key)
 
     def _merge_leftover_steer(
-        self, result: Any, adapter: Any, source: SessionSource, session_key: Optional[str],
+        self: GatewayRunner, result: Any, adapter: Any, source: SessionSource, session_key: Optional[str],
         pending_event: Optional[MessageEvent], pending: Optional[str],
     ) -> tuple[Optional[MessageEvent], Optional[str]]:
         """Fold a leftover /steer (arrived after the last tool batch) into the post-turn drain:

@@ -61,6 +61,13 @@ class HonchoSessionManager(SessionAuthMixin, SessionPeersMixin, SessionContextMi
     """Conversation sessions backed by Honcho, alongside hermes' SQLite state and file memory.
     Auth retry, peer-ID resolution, recall and memory-file migration live in the mixins."""
 
+    _write_frequency: int | str
+    _dialectic_reasoning_level: str
+    _dialectic_dynamic: bool
+    _dialectic_max_chars: int
+    _dialectic_max_input_chars: int
+    _ai_observe_others: bool
+
     def __init__(
         self, honcho: Honcho | None = None, context_tokens: int | None = None, config: Any | None = None,
         runtime_user_peer_name: str | None = None, runtime_user_peer_name_alt: str | None = None,
@@ -479,6 +486,8 @@ class HonchoSessionManager(SessionAuthMixin, SessionPeersMixin, SessionContextMi
 
     def _async_writer_loop(self) -> None:
         """Background daemon thread: drains the async write queue, retrying each batch once."""
+        if self._async_queue is None:
+            return
         while True:
             try:
                 item = self._async_queue.get(timeout=5)

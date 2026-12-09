@@ -51,7 +51,7 @@ def get_unlock_prompt_callback() -> Optional[UnlockPrompt]:
 # (site, hint) -> the one-time code the user reads off their phone/email/app, "" when declined.
 CodePrompt = Callable[[str, str], str]
 _exact_code_values = contextvars.ContextVar("vault_exact_code_values", default=False)
-_prompt_backends = contextvars.ContextVar("vault_prompt_backends", default=None)
+_prompt_backends: contextvars.ContextVar[frozenset[str] | None] = contextvars.ContextVar("vault_prompt_backends", default=None)
 
 
 @contextmanager
@@ -102,11 +102,11 @@ def _key(backend: str) -> tuple[str, str]:
 
 
 _current_session_tls = threading.local()
-_external_access = contextvars.ContextVar("vault_external_access", default=None)
+_external_access: contextvars.ContextVar[bool | Callable[[], bool] | None] = contextvars.ContextVar("vault_external_access", default=None)
 _external_live = contextvars.ContextVar("vault_external_live", default=None)
-_bitwarden_access = contextvars.ContextVar("vault_bitwarden_access", default=None)
+_bitwarden_access: contextvars.ContextVar[bool | None] = contextvars.ContextVar("vault_bitwarden_access", default=None)
 # (key, lock generation at the start of the surface prompt, cancelled-by-session-release flag).
-_attempt_generation = contextvars.ContextVar("vault_unlock_attempt", default=None)
+_attempt_generation: contextvars.ContextVar[tuple[tuple[str, str], int, threading.Event] | None] = contextvars.ContextVar("vault_unlock_attempt", default=None)
 
 
 @contextmanager

@@ -6,6 +6,11 @@ its bounds, exact-waiter resolution and the card transition published afterwards
 """
 from __future__ import annotations
 
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from gateway.platforms.thechat import TheChatAdapter
+
 import asyncio
 import json
 import logging
@@ -57,7 +62,7 @@ class TheChatInteractionsMixin:
             return [TheChatInteractionsMixin._redact_interaction_value(item) for item in value]
         return value
 
-    def _forget_interaction_request(self, request_id: str) -> None:
+    def _forget_interaction_request(self: TheChatAdapter, request_id: str) -> None:
         record = self._interaction_requests.pop(request_id, None)
         if not record or record.get("request_type") != "approval.request":
             return
@@ -69,7 +74,7 @@ class TheChatInteractionsMixin:
                 self._approval_request_ids.pop(session_key, None)
                 self._approval_contexts.pop(session_key, None)
 
-    def _prune_expired_interaction_requests(self) -> None:
+    def _prune_expired_interaction_requests(self: TheChatAdapter) -> None:
         now = time.monotonic()
         expired = [
             request_id
@@ -80,7 +85,7 @@ class TheChatInteractionsMixin:
             self._forget_interaction_request(request_id)
 
     def _remember_interaction_request(
-        self,
+        self: TheChatAdapter,
         *,
         request_type: str,
         request_id: str,
@@ -115,7 +120,7 @@ class TheChatInteractionsMixin:
         return record
 
     async def _send_interaction_request_progress(
-        self,
+        self: TheChatAdapter,
         chat_id: str,
         event: dict[str, Any],
         *,
@@ -140,7 +145,7 @@ class TheChatInteractionsMixin:
         return result
 
     async def send_clarify(
-        self,
+        self: TheChatAdapter,
         chat_id: str,
         question: str,
         choices: Optional[list],
@@ -231,11 +236,11 @@ class TheChatInteractionsMixin:
         return result
 
     async def send_exec_approval(
-        self,
+        self: TheChatAdapter,
         chat_id: str,
         command: str,
         session_key: str,
-        description: str = "dangerous command",
+        description: Optional[str] = "dangerous command",
         metadata: Optional[dict[str, Any]] = None,
         allow_permanent: bool = True,
         allow_session: bool = True,
@@ -245,7 +250,8 @@ class TheChatInteractionsMixin:
         """Send command approval as structured TheChat invocation progress."""
         request_id = request_id or uuid.uuid4().hex
         safe_command = str(self._redact_interaction_value(str(command)))
-        safe_description = str(self._redact_interaction_value(str(description)))
+        description = "dangerous command" if description is None else description
+        safe_description = str(self._redact_interaction_value(description))
         if (
             not request_id
             or len(request_id) > _INTERACTION_REQUEST_ID_MAX_CHARS
@@ -310,7 +316,7 @@ class TheChatInteractionsMixin:
         return result
 
     async def send_approval_resolution(
-        self,
+        self: TheChatAdapter,
         chat_id: str,
         session_key: str,
         choice: str,
@@ -429,7 +435,7 @@ class TheChatInteractionsMixin:
         )
 
     async def send_clarify_resolution(
-        self,
+        self: TheChatAdapter,
         chat_id: str,
         session_key: str,
         request_id: str,
@@ -482,7 +488,7 @@ class TheChatInteractionsMixin:
             if _forget_request:
                 self._forget_interaction_request(request_id)
 
-    async def retire_clarify_card(self, clarify_id: str, notice: str) -> None:
+    async def retire_clarify_card(self: TheChatAdapter, clarify_id: str, notice: str) -> None:
         """Withdraw a clarify request that ended without an inbox answer (timeout, /new, run end,
         superseding prose). Legacy progress cards have no persistent state to retire."""
         if not self._bot_requests.enabled:
@@ -514,7 +520,7 @@ class TheChatInteractionsMixin:
             raise ValueError(f"TheChat interaction has an invalid {field}")
         return value
 
-    def _extract_webhook_interaction(self, payload: Any) -> dict[str, Any]:
+    def _extract_webhook_interaction(self: TheChatAdapter, payload: Any) -> dict[str, Any]:
         if not isinstance(payload, dict):
             raise ValueError("Webhook payload must be a JSON object")
         if payload.get("type") != "thechat.hermes_platform.interaction":
@@ -524,7 +530,7 @@ class TheChatInteractionsMixin:
         interaction = payload.get("interaction")
         return self._validate_direct_interaction(interaction)
 
-    def _validate_direct_interaction(self, item: Any) -> dict[str, Any]:
+    def _validate_direct_interaction(self: TheChatAdapter, item: Any) -> dict[str, Any]:
         """Validate the signed direct-interaction wire contract and bounds."""
         if not isinstance(item, dict):
             raise ValueError("TheChat interaction must be a JSON object")
@@ -608,7 +614,7 @@ class TheChatInteractionsMixin:
             raise ValueError("TheChat clarify interaction has an invalid response")
         return item
 
-    def _match_interaction_request(self, interaction: dict[str, Any]) -> dict[str, Any]:
+    def _match_interaction_request(self: TheChatAdapter, interaction: dict[str, Any]) -> dict[str, Any]:
         request_id = interaction["requestId"]
         record = self._interaction_requests.get(request_id)
         if record is None:
@@ -649,7 +655,7 @@ class TheChatInteractionsMixin:
         return record
 
     async def _resolve_direct_interaction(
-        self,
+        self: TheChatAdapter,
         interaction: dict[str, Any],
     ) -> dict[str, Any]:
         record = self._match_interaction_request(interaction)
@@ -695,7 +701,7 @@ class TheChatInteractionsMixin:
         return record
 
     async def _publish_direct_interaction_resolution(
-        self,
+        self: TheChatAdapter,
         interaction: dict[str, Any],
         record: dict[str, Any],
     ) -> None:
@@ -744,7 +750,7 @@ class TheChatInteractionsMixin:
             self._forget_interaction_request(request_id)
 
     def _schedule_direct_interaction_resolution(
-        self,
+        self: TheChatAdapter,
         interaction: dict[str, Any],
         record: dict[str, Any],
     ) -> None:

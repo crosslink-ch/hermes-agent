@@ -8,6 +8,7 @@ import re
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
+    from plugins.memory.honcho.session import HonchoSessionManager
     from plugins.memory.honcho.session import HonchoSession
 
 logger = logging.getLogger("plugins.memory.honcho.session")
@@ -38,19 +39,19 @@ class SessionPeersMixin:
     def _sanitize_id(self, id_str: str) -> str:
         return sanitize_peer_id(id_str)
 
-    def _cfg(self, name: str, default: Any = None) -> Any:
+    def _cfg(self: HonchoSessionManager, name: str, default: Any = None) -> Any:
         return getattr(self._config, name, default) if self._config is not None else default
 
-    def _runtime_user_ids(self) -> list[str]:
+    def _runtime_user_ids(self: HonchoSessionManager) -> list[str]:
         """Runtime identity candidates in lookup order (deduped, blanks dropped)."""
         candidates = [str(v).strip() for v in (self._runtime_user_peer_name, self._runtime_user_peer_name_alt) if v is not None]
         return list(dict.fromkeys(c for c in candidates if c))
 
-    def _peer_aliases(self) -> dict:
+    def _peer_aliases(self: HonchoSessionManager) -> dict:
         aliases = self._cfg("user_peer_aliases", {})
         return aliases if isinstance(aliases, dict) else {}
 
-    def _explicit_user_peer_ids(self) -> set[str]:
+    def _explicit_user_peer_ids(self: HonchoSessionManager) -> set[str]:
         """Return sanitized user peer IDs that came from explicit config."""
         explicit_ids = {self._sanitize_id(alias.strip()) for alias in self._peer_aliases().values()
                         if isinstance(alias, str) and alias.strip()}
@@ -59,7 +60,7 @@ class SessionPeersMixin:
             explicit_ids.add(owner)
         return explicit_ids
 
-    def _generated_runtime_peer_id(self, prefix: str, runtime_id: str, reserved: set[str] | None = None) -> str:
+    def _generated_runtime_peer_id(self: HonchoSessionManager, prefix: str, runtime_id: str, reserved: set[str] | None = None) -> str:
         """Stable peer ID for an unknown prefixed runtime user; a hash suffix is added when
         sanitizing changed the ID or it collides with an explicitly configured or ``reserved`` peer."""
         raw_peer_id = f"{prefix}{runtime_id}"
@@ -68,17 +69,18 @@ class SessionPeersMixin:
         if sanitized_peer_id == raw_peer_id and sanitized_peer_id not in explicit_ids:
             return sanitized_peer_id
         digest = hashlib.sha256(raw_peer_id.encode("utf-8")).hexdigest()
-        for hash_len in (*_PEER_ID_HASH_ESCALATION_LENGTHS, len(digest)):
+        for hash_len in _PEER_ID_HASH_ESCALATION_LENGTHS:
             candidate = f"{sanitized_peer_id}-{digest[:hash_len]}"
-            if candidate not in explicit_ids or hash_len == len(digest):
+            if candidate not in explicit_ids:
                 return candidate
+        return f"{sanitized_peer_id}-{digest}"
 
-    def _declared_owner_peer_id(self) -> str | None:
+    def _declared_owner_peer_id(self: HonchoSessionManager) -> str | None:
         """Sanitized ``peerName`` (the install owner), or None when none is declared."""
         peer_name = str(self._cfg("peer_name") or "").strip()
         return self._sanitize_id(peer_name) if peer_name else None
 
-    def _resolve_user_peer_id(self, key: str) -> str:
+    def _resolve_user_peer_id(self: HonchoSessionManager, key: str) -> str:
         """Honcho user peer ID for this manager/session. Order: pinned peerName -> alias of a
         runtime identity -> (prefixed) runtime identity -> configured peerName. Raises
         HonchoPeerUnresolvedError when none applies: every peer must be one the operator declared
@@ -111,7 +113,7 @@ class SessionPeersMixin:
         normalized = self._sanitize_id((peer or "user").strip() or "user")
         return {"user": session.user_peer_id, "ai": session.assistant_peer_id}.get(normalized, normalized)
 
-    def _resolve_observer_target(self, session: HonchoSession, peer: str | None) -> tuple[str, str | None]:
+    def _resolve_observer_target(self: HonchoSessionManager, session: HonchoSession, peer: str | None) -> tuple[str, str | None]:
         """Resolve (observer, target) peer IDs for context/search/profile queries."""
         target_peer_id = self._resolve_peer_id(session, peer)
         if target_peer_id == session.assistant_peer_id:
@@ -120,14 +122,14 @@ class SessionPeersMixin:
             return session.assistant_peer_id, target_peer_id
         return target_peer_id, None
 
-    def _session_human_peer_ids(self, key: str | None) -> set[str]:
+    def _session_human_peer_ids(self: HonchoSessionManager, key: str | None) -> set[str]:
         """Peer IDs the session's human writes under: each runtime id and the peer resolved for ``key``."""
         ids = {self._sanitize_id(runtime_id) for runtime_id in self._runtime_user_ids()}
         if key:
             ids.add(self._resolve_user_peer_id(key))
         return ids
 
-    def _peer_id_for_runtime_id(self, runtime_id: str, key: str | None = None) -> str:
+    def _peer_id_for_runtime_id(self: HonchoSessionManager, runtime_id: str, key: str | None = None) -> str:
         """Honcho peer ID for one runtime identity: alias first, then prefix, as at session init.
 
         A ``bot:`` author is keyed by its full id (``bot:<profile>`` or ``bot:<connection>/<profile>``) and,
@@ -144,12 +146,12 @@ class SessionPeersMixin:
         prefix = prefix.strip() if isinstance(prefix, str) else ""
         return self._generated_runtime_peer_id(prefix, runtime_id) if prefix else self._sanitize_id(runtime_id)
 
-    def assistant_peer_id(self) -> str:
+    def assistant_peer_id(self: HonchoSessionManager) -> str:
         """This agent's own peer ID, as the session builder derives it from ``aiPeer``."""
         return assistant_peer_id_for(self._config)
 
     def resolve_author_peer_id(
-        self, key: str, author_id: str | None, author_name: str | None = None, *, is_bot: bool = False,
+        self: HonchoSessionManager, key: str, author_id: str | None, author_name: str | None = None, *, is_bot: bool = False,
     ) -> str | None:
         """Peer ID for the turn's author. None keeps the session's own peer.
 

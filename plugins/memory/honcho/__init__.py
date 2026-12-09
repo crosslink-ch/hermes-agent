@@ -529,7 +529,8 @@ class HonchoMemoryProvider(DialecticMixin, MemoryProvider):
                 self._last_context_turn = self._turn_count
             base_context = self._base_context_cache
 
-        if not self._manager:
+        manager = self._manager
+        if manager is None:
             return base_context
 
         def _adopt(ctx: dict) -> str:
@@ -541,21 +542,21 @@ class HonchoMemoryProvider(DialecticMixin, MemoryProvider):
             return formatted or base_context
 
         if not first_base_fetch:
-            fresh_ctx = self._manager.pop_context_result(self._session_key)
+            fresh_ctx = manager.pop_context_result(self._session_key)
             return _adopt(fresh_ctx) if fresh_ctx else base_context
 
         ctx_holder: dict[str, dict] = {}
 
         def _fetch_base() -> None:
-            ctx_holder["ctx"] = ctx = self._manager.get_prefetch_context(self._session_key, query or None) or {}
+            ctx_holder["ctx"] = ctx = manager.get_prefetch_context(self._session_key, query or None) or {}
             if ctx:
-                self._manager.set_context_result(self._session_key, ctx)
+                manager.set_context_result(self._session_key, ctx)
 
         bt = self._spawn_write(_fetch_base, "honcho-base-first", "Honcho first-turn base context failed: %s")
         base_wait = max(0.0, first_turn_base_deadline - time.monotonic()) if first_turn_base_deadline is not None else 0.0
         bt.join(timeout=base_wait)
         if ctx := ctx_holder.get("ctx"):
-            self._manager.pop_context_result(self._session_key)
+            manager.pop_context_result(self._session_key)
             return _adopt(ctx)
         if bt.is_alive():
             logger.debug("Honcho first-turn base context still running after %.1fs — will surface on next turn", base_wait)
@@ -675,7 +676,7 @@ class HonchoMemoryProvider(DialecticMixin, MemoryProvider):
         Context and dialectic refreshes have independent cadence controls."""
         if self._cron_skipped or self._recall_mode == "tools" or self._recall_sync:
             return
-        if not self._session_ready() or not query:
+        if not self._session_ready() or self._manager is None or not query:
             self._start_session_init_background()
             return
         # Trivial prompts don't warrant either a context refresh or a dialectic call.
@@ -791,6 +792,7 @@ class HonchoMemoryProvider(DialecticMixin, MemoryProvider):
 
     def sync_turn(
         self, user_content: str, assistant_content: str, *, session_id: str = "",
+        messages: Optional[list[dict[str, Any]]] = None,
         turn_author: Optional[dict[str, Any]] = None,
     ) -> None:
         """Record the conversation turn in Honcho (non-blocking), chunking messages that
@@ -802,7 +804,7 @@ class HonchoMemoryProvider(DialecticMixin, MemoryProvider):
         if _is_internal_gateway_turn(user_content):
             logger.debug("Honcho sync skipped machine-generated gateway turn")
             return
-        if not self._ready_or_kick_init():
+        if not self._ready_or_kick_init() or (manager := self._manager) is None:
             return
 
         msg_limit = self._config.message_max_chars if self._config else 25000
@@ -824,9 +826,9 @@ class HonchoMemoryProvider(DialecticMixin, MemoryProvider):
             if not author_id:
                 logger.debug("Honcho sync skipped a bot-authored turn that named no author id")
                 return
-            bot_peer_id = self._manager.resolve_author_peer_id(
+            bot_peer_id = manager.resolve_author_peer_id(
                 self._session_key, author_id, author.get("name"), is_bot=True)
-            if not bot_peer_id or bot_peer_id == self._manager.assistant_peer_id():
+            if not bot_peer_id or bot_peer_id == manager.assistant_peer_id():
                 logger.debug("Honcho sync skipped a bot-authored turn: author %s has no peer of its own", author_id)
                 return
             session_key = self._a2a_session_key({**author, "id": author_id})
@@ -836,16 +838,16 @@ class HonchoMemoryProvider(DialecticMixin, MemoryProvider):
         else:
             session_key = self._session_key
             # Resolved before the thread starts so a following turn cannot retag a queued write.
-            author_peer_id = self._manager.resolve_author_peer_id(session_key, author.get("id"), author.get("name"))
+            author_peer_id = manager.resolve_author_peer_id(session_key, author.get("id"), author.get("name"))
 
         def _sync():
-            session = self._manager.get_or_create(session_key, **session_kwargs)
+            session = manager.get_or_create(session_key, **session_kwargs)
             for chunk in self._chunk_message(clean_user_content, msg_limit) if clean_user_content else ():
                 session.add_message("user", chunk, author_peer_id=author_peer_id)
             for chunk in self._chunk_message(clean_assistant_content, msg_limit) if clean_assistant_content else ():
                 session.add_message("assistant", chunk)
             # save() (not _flush_session) so writeFrequency batching is honored.
-            self._manager.save(session)
+            manager.save(session)
 
         if self._sync_thread and self._sync_thread.is_alive():
             self._sync_thread.join(timeout=5.0)
@@ -868,7 +870,7 @@ class HonchoMemoryProvider(DialecticMixin, MemoryProvider):
             return tool_error("Honcho memory writes are off during a bot-to-bot turn. Conclusions and profile edits describe the human.")
         return None
 
-    def _spawn_write(self, fn: Callable[[], None], name: str, fail_msg: str) -> threading.Thread:
+    def _spawn_write(self, fn: Callable[[], object], name: str, fail_msg: str) -> threading.Thread:
         """Run a Honcho write off-thread; failures are debug-logged, never raised into the turn."""
         def _run():
             try:
@@ -890,9 +892,9 @@ class HonchoMemoryProvider(DialecticMixin, MemoryProvider):
         if self._turn_author.get("is_bot"):
             logger.debug("Honcho memory mirror skipped during a bot-authored turn")
             return
-        if not self._writes_enabled() or not self._ready_or_kick_init():
+        if not self._writes_enabled() or not self._ready_or_kick_init() or (manager := self._manager) is None:
             return
-        self._memwrite_thread = self._spawn_write(lambda: self._manager.create_conclusion(self._session_key, content),
+        self._memwrite_thread = self._spawn_write(lambda: manager.create_conclusion(self._session_key, content),
                                                   "honcho-memwrite", "Honcho memory mirror failed: %s")
 
     def on_session_end(self, messages: list[dict[str, Any]]) -> None:
@@ -939,26 +941,26 @@ class HonchoMemoryProvider(DialecticMixin, MemoryProvider):
                      + ".  Try honcho_reasoning for a synthesized answer, or honcho_search to query raw conversation excerpts."),
         }
 
-    def _tool_profile(self, args: dict) -> str:
+    def _tool_profile(self, args: dict, manager) -> str:
         peer = args.get("peer", "user")
         if card_update := args.get("card"):
             if refusal := self._bot_turn_write_refusal():
                 return refusal
-            result = self._manager.set_peer_card(self._session_key, card_update, peer=peer)
+            result = manager.set_peer_card(self._session_key, card_update, peer=peer)
             if result is None:
                 return tool_error("Failed to update peer card.")
             return json.dumps({"result": f"Peer card updated ({len(result)} facts).", "card": result})
-        card = self._manager.get_peer_card(self._session_key, peer=peer)
+        card = manager.get_peer_card(self._session_key, peer=peer)
         return json.dumps({"result": card} if card else self._empty_profile_hint(peer))
 
-    def _tool_search(self, args: dict) -> str:
+    def _tool_search(self, args: dict, manager) -> str:
         if not (query := (args.get("query") or "").strip()):
             return tool_error("Missing required parameter: query")
         max_tokens = min(int(args.get("max_tokens", 800)), 2000)
-        result = self._manager.search_context(self._session_key, query, max_tokens=max_tokens, peer=args.get("peer", "user"))
+        result = manager.search_context(self._session_key, query, max_tokens=max_tokens, peer=args.get("peer", "user"))
         return json.dumps({"result": result or "No relevant context found."})
 
-    def _tool_reasoning(self, args: dict) -> str:
+    def _tool_reasoning(self, args: dict, manager) -> str:
         from plugins.memory.honcho.session import HonchoAuthError
 
         if not (query := (args.get("query") or "").strip()):
@@ -966,7 +968,7 @@ class HonchoMemoryProvider(DialecticMixin, MemoryProvider):
         try:
             # Explicit reasoning bypasses the automatic-injection cap, and surfaces
             # timeouts/server errors as errors rather than an indistinguishable "no result".
-            result = self._manager.dialectic_query(
+            result = manager.dialectic_query(
                 self._session_key, query, reasoning_level=args.get("reasoning_level"),
                 peer=args.get("peer", "user"), apply_injection_cap=False, raise_errors=True,
             )
@@ -984,8 +986,8 @@ class HonchoMemoryProvider(DialecticMixin, MemoryProvider):
         self._last_dialectic_turn = self._turn_count
         return json.dumps({"result": result or "No result from Honcho."})
 
-    def _tool_context(self, args: dict) -> str:
-        ctx = self._manager.get_session_context(self._session_key, peer=args.get("peer", "user"))
+    def _tool_context(self, args: dict, manager) -> str:
+        ctx = manager.get_session_context(self._session_key, peer=args.get("peer", "user"))
         if not ctx:
             return json.dumps({"result": "No context available yet."})
         sections = (("Summary", usable_honcho_summary(ctx.get("summary"))),
@@ -995,7 +997,7 @@ class HonchoMemoryProvider(DialecticMixin, MemoryProvider):
             parts.append("## Recent messages\n" + "\n".join(f"  [{m['role']}] {m['content'][:200]}" for m in recent[-5:]))
         return json.dumps({"result": "\n\n".join(parts) or "No context available."})
 
-    def _tool_conclude(self, args: dict) -> str:
+    def _tool_conclude(self, args: dict, manager) -> str:
         delete_id = (args.get("delete_id") or "").strip()
         conclusion = args.get("conclusion", "").strip()
         list_mode = bool(args.get("list"))
@@ -1007,14 +1009,14 @@ class HonchoMemoryProvider(DialecticMixin, MemoryProvider):
             return tool_error("query is only valid when list is true.")
 
         if list_mode:
-            return json.dumps({"conclusions": self._manager.list_conclusions(self._session_key, query=query or None, peer=peer)})
+            return json.dumps({"conclusions": manager.list_conclusions(self._session_key, query=query or None, peer=peer)})
         if refusal := self._bot_turn_write_refusal():
             return refusal
         if delete_id:
-            if self._manager.delete_conclusion(self._session_key, delete_id, peer=peer):
+            if manager.delete_conclusion(self._session_key, delete_id, peer=peer):
                 return json.dumps({"result": f"Conclusion {delete_id} deleted."})
             return tool_error(f"Failed to delete conclusion {delete_id}.")
-        if self._manager.create_conclusion(self._session_key, conclusion, peer=peer):
+        if manager.create_conclusion(self._session_key, conclusion, peer=peer):
             return json.dumps({"result": f"Conclusion saved for {peer}: {conclusion}"})
         return tool_error("Failed to save conclusion.")
 
@@ -1046,7 +1048,7 @@ class HonchoMemoryProvider(DialecticMixin, MemoryProvider):
         if (handler := self._TOOL_HANDLERS.get(tool_name)) is None:
             return tool_error(f"Unknown tool: {tool_name}")
         try:
-            return handler(self, args)
+            return handler(self, args, self._manager)
         except HonchoAuthError as e:
             # Never report an auth failure as an empty result; the model would read it as "no memory".
             logger.error("Honcho tool %s failed: authentication rejected", tool_name)
@@ -1303,7 +1305,7 @@ def __getattr__(name):  # PEP 562 — lazy so no import cycles
     if target is None:
         raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
     import importlib
-    from hermes_cli.plugin_compat import warn_once
-    warn_once(__name__, name, *target)
+    import warnings
+    warnings.warn(f"{__name__}.{name} moved to {target[0]}.{target[1]}", DeprecationWarning, stacklevel=2)
     return getattr(importlib.import_module(target[0]), target[1])
 # ---- END PLUGIN-COMPAT ----

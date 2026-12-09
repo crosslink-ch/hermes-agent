@@ -2,6 +2,11 @@
 
 from __future__ import annotations
 
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from plugins.memory.honcho.session import HonchoSessionManager
+
 import logging
 import re
 from pathlib import Path
@@ -76,7 +81,7 @@ class SessionAuthMixin:
         self._auth_notice_emitted = True
         return self._auth_failure
 
-    def _bound_config_path(self) -> Path:
+    def _bound_config_path(self: HonchoSessionManager) -> Path:
         """Config path for OAuth checks, bound to this manager's profile: background threads can't
         see the ContextVar-backed ambient profile, so the bound path keeps them on THIS profile's
         honcho.json; ambient resolution is only the fallback for configless managers (tests)."""
@@ -84,7 +89,7 @@ class SessionAuthMixin:
 
         return self._config.bound_config_path() if isinstance(self._config, HonchoClientConfig) else resolve_config_path()
 
-    def _reauth_required(self) -> bool:
+    def _reauth_required(self: HonchoSessionManager) -> bool:
         """True when the grant is dead and only a new login can fix it (no network call)."""
         try:
             from plugins.memory.honcho import oauth
@@ -95,7 +100,7 @@ class SessionAuthMixin:
         except CONFIG_ERRORS:
             return False
 
-    def _force_reauth(self, failed_access_token: str | None = None) -> bool:
+    def _force_reauth(self: HonchoSessionManager, failed_access_token: str | None = None) -> bool:
         """Rotate the token after a 401 and rebind the client. False for a static API key, a dead
         grant, or a failed exchange. ``failed_access_token`` is the bearer the operation sent; sibling
         waiters rotate the live client's ``api_key`` in place, so it cannot be read back here."""
@@ -121,7 +126,7 @@ class SessionAuthMixin:
             logger.warning("Honcho post-401 token refresh failed", exc_info=True)
             return False
 
-    def _authed_call(self, op_name: str, operation: Callable[[], Any]) -> Any:
+    def _authed_call(self: HonchoSessionManager, op_name: str, operation: Callable[[], Any]) -> Any:
         """Run an authenticated SDK operation, forcing one token refresh on a 401. ``operation``
         must re-resolve peer/session objects itself: a failed in-place refresh rebuilds the
         client, orphaning objects captured earlier."""

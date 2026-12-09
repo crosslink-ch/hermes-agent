@@ -122,6 +122,7 @@ class MessageEvent:
     # run.py's sender-prefix logic sees only the trigger message.
     channel_context: Optional[str] = None
     # Set for synthetic events (e.g. background-process notifications) that must bypass user authorization.
+    _hermes_startup_restore_queued: bool = field(default=False, init=False, repr=False, compare=False)
     internal: bool = False
     # Free-form per-event metadata (e.g. ``whatsapp_from_owner=True``); plugins must ``.get()``.
     metadata: dict[str, Any] = field(default_factory=dict)

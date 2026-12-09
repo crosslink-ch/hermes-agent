@@ -7,7 +7,7 @@ import re
 from contextlib import contextmanager
 from contextvars import ContextVar
 from enum import Enum
-from typing import Any, Dict, List
+from typing import Any, Callable, Dict, List
 
 from hermes_constants import display_hermes_home
 from utils import env_var_enabled
@@ -15,8 +15,12 @@ from utils import env_var_enabled
 logger = logging.getLogger("tools.skills_tool")
 
 _ENV_VAR_NAME_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
-_UNSET_CAPTURE = object()
-_capture_override = ContextVar("skill_secret_capture", default=_UNSET_CAPTURE)
+class _CaptureState(Enum):
+    UNSET = "unset"
+
+
+_UNSET_CAPTURE = _CaptureState.UNSET
+_capture_override: ContextVar[Callable | _CaptureState | None] = ContextVar("skill_secret_capture", default=_UNSET_CAPTURE)
 
 
 @contextmanager
@@ -108,7 +112,7 @@ def _capture_required_environment_variables(
     missing_names = [entry["name"] for entry in missing_entries]
     # An explicit turn override (TheChat secure input) wins; None forbids prompting at all.
     override = _capture_override.get()
-    callback = _st._turn_secret_capture.get() if override is _UNSET_CAPTURE else override
+    callback = _st._turn_secret_capture.get() if isinstance(override, _CaptureState) else override
     # Messaging-platform gateway surfaces can't prompt for a secret, so they get the "unsupported"
     # hint. Interactive gateway surfaces (desktop app / TUI) set HERMES_INTERACTIVE (same flag
     # approval/gate.py uses) and register a callback routing to a secure secret.request overlay.

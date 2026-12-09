@@ -197,7 +197,7 @@ class GatewayTurnProgressMixin:
 
     # ── progress_callback (agent thread → progress queue) ───────────────────────────────────
 
-    def progress_callback(self, event_type: str, tool_name: str | None = None, preview: str | None = None, args: dict | None = None, **kwargs):
+    def progress_callback(self: TurnRunner, event_type: str, tool_name: str | None = None, preview: str | None = None, args: dict | None = None, **kwargs):
         """Callback invoked by agent on tool lifecycle events."""
         self._record_structured_tool_progress(event_type, tool_name, preview, **kwargs)
         ctx = self._ctx
@@ -1050,7 +1050,7 @@ class GatewayTurnProgressMixin:
             "type": "tool.completed", "tool_call_id": str(call_id or ""), "tool_name": name, "is_error": bool(is_error),
         })
 
-    def combined_tool_start_callback(self, call_id, tool_name, args):
+    def combined_tool_start_callback(self: TurnRunner, call_id, tool_name, args):
         """Compose the voice ack + native task-card start consumers."""
         if self._ctx._structured_progress_supported:
             self._structured_tool_start_callback_sync(call_id, tool_name, args)
@@ -1064,7 +1064,7 @@ class GatewayTurnProgressMixin:
         if self._ctx._native_slack_task_cards:
             self.native_tool_start_callback(call_id, tool_name, args)
 
-    def combined_tool_complete_callback(self, call_id, tool_name, args, result):
+    def combined_tool_complete_callback(self: TurnRunner, call_id, tool_name, args, result):
         if self._ctx._structured_progress_supported:
             self._structured_tool_complete_callback_sync(call_id, tool_name, args, result)
         from agent.display import _detect_tool_failure
@@ -1200,7 +1200,7 @@ class GatewayTurnProgressMixin:
         except Exception:
             logger.debug("Failed to attach session title callback", exc_info=True)
 
-    def _status_callback_sync(self, event_type: str, message: str) -> None:
+    def _status_callback_sync(self: TurnRunner, event_type: str, message: str) -> None:
         from gateway.run import _prepare_gateway_status_message, _redact_gateway_user_facing_secrets, _send_or_update_status_coro
         from gateway.run_status_filter import status_chat_type
         from gateway.warning_notifications import is_warning_status, render_notification

@@ -110,7 +110,9 @@ def _apply_edits(base: dict, edited: dict, current: dict) -> dict:
         elif key not in edited and key in base:
             out.pop(key, None)
     base_hosts, edited_hosts = base.get("hosts") or {}, edited.get("hosts") or {}
-    out_hosts = out.setdefault("hosts", {}) if (base_hosts or edited_hosts or "hosts" in current) else None
+    if not (base_hosts or edited_hosts or "hosts" in current):
+        return out
+    out_hosts = out.setdefault("hosts", {})
     for host in set(base_hosts) | set(edited_hosts):
         if host not in edited_hosts:
             out_hosts.pop(host, None)

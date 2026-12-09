@@ -8,6 +8,11 @@ module (top-level import = cycle), and lazy lookup keeps ``patch("...api_server.
 
 from __future__ import annotations
 
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from gateway.platforms.api_server import APIServerAdapter
+
 import asyncio
 import copy
 import json
@@ -1637,7 +1642,7 @@ class OpenAICompatRoutesMixin:
             return identify_output(items, response_id)
         return items
 
-    def public_http_routes(self) -> list[dict]:
+    def public_http_routes(self: APIServerAdapter) -> list[dict]:
         from gateway.http_routes import loopback_route
         return [
             loopback_route("api-server-v1", path_prefix="/v1", port=self._port),

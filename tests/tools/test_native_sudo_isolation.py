@@ -65,13 +65,13 @@ def test_authentication_is_separate_from_command_stdin(tmp_path, monkeypatch, sy
     caller_input = "caller data\nsecond line\n"
     env = LocalEnvironment(cwd=str(tmp_path))
     import subprocess
-    original_popen = subprocess.Popen
-    class CheckedPopen(original_popen):
-        def __init__(self, argv, *args, **kwargs):
-            assert secret not in json.dumps(argv, ensure_ascii=False)
-            assert secret not in json.dumps(kwargs.get("env", {}), ensure_ascii=False)
-            super().__init__(argv, *args, **kwargs)
-    monkeypatch.setattr(subprocess, "Popen", CheckedPopen)
+    original_init = subprocess.Popen.__init__
+    def checked_init(self, argv, *args, **kwargs):
+        assert secret not in json.dumps(argv, ensure_ascii=False)
+        assert secret not in json.dumps(kwargs.get("env", {}), ensure_ascii=False)
+        original_init(self, argv, *args, **kwargs)
+    # Observe all subprocess constructions, including native process-handle subclasses.
+    monkeypatch.setattr(subprocess.Popen, "__init__", checked_init)
     try:
         command = "/usr/bin/cat" if options is None else f"{shlex.quote(str(executable))} {options} /usr/bin/cat"
         with sudo.sudo_prompt_scope(lambda: secret):

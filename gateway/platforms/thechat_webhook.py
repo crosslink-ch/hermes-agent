@@ -6,6 +6,11 @@ durable inbox that deduplicates, leases and recovers pushed platform events.
 """
 from __future__ import annotations
 
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from gateway.platforms.thechat import TheChatAdapter
+
 import asyncio
 import hashlib
 import hmac
@@ -46,6 +51,12 @@ _WEBHOOK_INBOX_RECOVERY_INTERVAL_SECONDS = 1.0
 _WEBHOOK_INBOX_MAX_ATTEMPTS = 5
 
 
+def _require_web():
+    if web is None:
+        raise RuntimeError("aiohttp is required for TheChat webhook mode")
+    return web
+
+
 class TheChatWebhookMixin:
     """Webhook server, verification, dispatch and durable inbox for ``TheChatAdapter``."""
 
@@ -55,13 +66,13 @@ class TheChatWebhookMixin:
             normalized = f"/{normalized}"
         return normalized
 
-    def _default_webhook_url(self, port: int) -> str:
+    def _default_webhook_url(self: TheChatAdapter, port: int) -> str:
         host = self.webhook_host
         if host in {"0.0.0.0", "::"}:
             host = "127.0.0.1"
         return f"http://{host}:{port}{self.webhook_path}"
 
-    async def _start_webhook_server(self) -> None:
+    async def _start_webhook_server(self: TheChatAdapter) -> None:
         if web is None:
             raise RuntimeError("aiohttp is required for TheChat webhook mode")
         app = web.Application()
@@ -82,9 +93,10 @@ class TheChatWebhookMixin:
                 self.webhook_url = self._default_webhook_url(self.webhook_port)
 
     async def _handle_webhook_health(self, _request):
-        return web.json_response({"ok": True, "platform": "thechat"})
+        server = _require_web()
+        return server.json_response({"ok": True, "platform": "thechat"})
 
-    async def _register_webhook(self) -> None:
+    async def _register_webhook(self: TheChatAdapter) -> None:
         if not self._client:
             raise RuntimeError("TheChat client is not connected")
         response = await self._client.post(
@@ -126,17 +138,17 @@ class TheChatWebhookMixin:
         ).hexdigest()
         return hmac.compare_digest(signature, expected)
 
-    def _inbound_event_source(self) -> str:
+    def _inbound_event_source(self: TheChatAdapter) -> str:
         return f"thechat:{self.base_url}"
 
-    def _inbound_interaction_source(self) -> str:
+    def _inbound_interaction_source(self: TheChatAdapter) -> str:
         # Keep synchronous direct interactions out of the durable asynchronous
         # message-event recovery scan. They still use the same ledger schema
         # and replay/conflict semantics under a distinct source namespace.
         return f"{self._inbound_event_source()}:interaction"
 
     async def _complete_direct_interaction_ledger_with_retry(
-        self,
+        self: TheChatAdapter,
         *,
         source: str,
         event_id: str,
@@ -168,7 +180,7 @@ class TheChatWebhookMixin:
         logger.error("TheChat: failed to complete direct interaction replay ledger")
 
     def _schedule_direct_interaction_ledger_completion(
-        self,
+        self: TheChatAdapter,
         *,
         source: str,
         event_id: str,
@@ -184,10 +196,11 @@ class TheChatWebhookMixin:
         task.add_done_callback(self._webhook_tasks.discard)
 
     async def _handle_direct_interaction_webhook(
-        self,
+        self: TheChatAdapter,
         interaction: dict[str, Any],
         body_bytes: bytes,
     ):
+        server = _require_web()
         source = self._inbound_interaction_source()
         event_id = interaction["id"]
         try:
@@ -198,21 +211,21 @@ class TheChatWebhookMixin:
                 payload=body_bytes,
             )
         except InboundEventConflictError:
-            return web.json_response(
+            return server.json_response(
                 {"error": "Conflicting webhook interaction"}, status=409
             )
         except InboundEventCapacityError:
-            return web.json_response(
+            return server.json_response(
                 {"error": "Webhook receiver temporarily unavailable"}, status=503
             )
         except Exception:
             logger.exception("TheChat: failed to accept signed direct interaction")
-            return web.json_response(
+            return server.json_response(
                 {"error": "Webhook receiver temporarily unavailable"}, status=503
             )
 
         if acceptance.status == "completed":
-            return web.json_response({"ok": True, "duplicate": True})
+            return server.json_response({"ok": True, "duplicate": True})
 
         try:
             claim = await asyncio.to_thread(
@@ -225,11 +238,11 @@ class TheChatWebhookMixin:
             )
         except Exception:
             logger.exception("TheChat: failed to claim signed direct interaction")
-            return web.json_response(
+            return server.json_response(
                 {"error": "Webhook receiver temporarily unavailable"}, status=503
             )
         if claim is None:
-            return web.json_response(
+            return server.json_response(
                 {"error": "Webhook interaction is already being processed"},
                 status=409,
             )
@@ -249,7 +262,7 @@ class TheChatWebhookMixin:
                 error="direct interaction rejected",
                 retry_delay_seconds=0.0,
             )
-            return web.json_response({"error": str(exc)}, status=exc.status)
+            return server.json_response({"error": str(exc)}, status=exc.status)
         except ValueError:
             await asyncio.to_thread(
                 fail_inbound_event,
@@ -259,7 +272,7 @@ class TheChatWebhookMixin:
                 error="malformed direct interaction",
                 retry_delay_seconds=0.0,
             )
-            return web.json_response({"error": "Invalid interaction"}, status=400)
+            return server.json_response({"error": "Invalid interaction"}, status=400)
         except Exception:
             logger.exception("TheChat: direct interaction processing failed")
             await asyncio.to_thread(
@@ -270,7 +283,7 @@ class TheChatWebhookMixin:
                 error="direct interaction processing failed",
                 retry_delay_seconds=0.0,
             )
-            return web.json_response(
+            return server.json_response(
                 {"error": "Webhook receiver temporarily unavailable"}, status=503
             )
 
@@ -299,9 +312,9 @@ class TheChatWebhookMixin:
             claimed_interaction,
             resolved_record,
         )
-        return web.json_response({"ok": True, "duplicate": False})
+        return server.json_response({"ok": True, "duplicate": False})
 
-    def _schedule_durable_webhook_event(self, event_id: str) -> None:
+    def _schedule_durable_webhook_event(self: TheChatAdapter, event_id: str) -> None:
         task = asyncio.create_task(
             self._process_durable_webhook_event(event_id),
             name=f"thechat-webhook-{event_id}",
@@ -309,7 +322,7 @@ class TheChatWebhookMixin:
         self._webhook_tasks.add(task)
         task.add_done_callback(self._webhook_tasks.discard)
 
-    async def _webhook_recovery_loop(self) -> None:
+    async def _webhook_recovery_loop(self: TheChatAdapter) -> None:
         while self._running:
             try:
                 event_ids = await asyncio.to_thread(
@@ -325,7 +338,7 @@ class TheChatWebhookMixin:
                 logger.exception("TheChat: failed to scan durable webhook inbox")
             await asyncio.sleep(_WEBHOOK_INBOX_RECOVERY_INTERVAL_SECONDS)
 
-    async def _renew_durable_webhook_lease(self, event_id: str) -> None:
+    async def _renew_durable_webhook_lease(self: TheChatAdapter, event_id: str) -> None:
         interval = _WEBHOOK_INBOX_LEASE_SECONDS / 3
         while True:
             await asyncio.sleep(interval)
@@ -339,7 +352,7 @@ class TheChatWebhookMixin:
             if not renewed:
                 return
 
-    async def _process_durable_webhook_event(self, event_id: str) -> None:
+    async def _process_durable_webhook_event(self: TheChatAdapter, event_id: str) -> None:
         try:
             claim = await asyncio.to_thread(
                 claim_inbound_event,
@@ -403,23 +416,25 @@ class TheChatWebhookMixin:
             lease_task.cancel()
             await asyncio.gather(lease_task, return_exceptions=True)
 
-    async def _handle_webhook(self, request):
+    async def _handle_webhook(self: TheChatAdapter, request):
+        server = _require_web()
         try:
             response = await self._handle_webhook_body(request)
-        except web.HTTPException as exc:
+        except server.HTTPException as exc:
             exc.headers["Cache-Control"] = "no-store"
             raise
         response.headers["Cache-Control"] = "no-store"
         return response
 
-    async def _handle_webhook_body(self, request):
+    async def _handle_webhook_body(self: TheChatAdapter, request):
+        server = _require_web()
         body_bytes = await request.read()
         try:
             body = body_bytes.decode("utf-8")
         except UnicodeDecodeError:
-            return web.json_response({"error": "Invalid JSON"}, status=400)
+            return server.json_response({"error": "Invalid JSON"}, status=400)
         if not self._is_authorized_webhook_request(request.headers, body):
-            return web.json_response({"error": "Unauthorized"}, status=401)
+            return server.json_response({"error": "Unauthorized"}, status=401)
         # Dedicated secret-bearing interaction lane: verify signature FIRST, then
         # dispatch in memory BEFORE the durable message/approval inbox can see it.
         from gateway.platforms.thechat_vault import VaultUnlockError
@@ -431,23 +446,23 @@ class TheChatWebhookMixin:
                     if not self._secure_input_supported or not self.webhook_url:
                         raise SecureInputError()
                     duplicate = self._secure_input.resolve(payload)
-                    return web.json_response({"ok": True, "duplicate": duplicate})
+                    return server.json_response({"ok": True, "duplicate": duplicate})
                 except SecureInputError as exc:
-                    return web.json_response({"error": "Invalid or stale secure input interaction"}, status=exc.status)
+                    return server.json_response({"error": "Invalid or stale secure input interaction"}, status=exc.status)
                 except Exception:  # health: allow BLE001 -- secret-bearing lane: resolve() runs the turn's authority callback, so no type list is knowable; it fails closed with a fixed answer and logs neither text nor traceback
-                    return web.json_response({"error": "Secure input interaction failed"}, status=409)
+                    return server.json_response({"error": "Secure input interaction failed"}, status=409)
             if isinstance(payload, dict) and payload.get("type") == "thechat.hermes_platform.vault_unlock":
                 try:
                     duplicate = self._vault_unlock.resolve(payload)
-                    return web.json_response({"ok": True, "duplicate": duplicate})
+                    return server.json_response({"ok": True, "duplicate": duplicate})
                 except VaultUnlockError as exc:
-                    return web.json_response({"error": "Invalid or stale vault unlock interaction"}, status=exc.status)
+                    return server.json_response({"error": "Invalid or stale vault unlock interaction"}, status=exc.status)
                 except Exception:  # health: allow BLE001 -- secret-bearing lane: any other broker failure fails closed with a fixed answer and logs neither text nor traceback
-                    return web.json_response({"error": "Vault unlock interaction failed"}, status=409)
+                    return server.json_response({"error": "Vault unlock interaction failed"}, status=409)
             if isinstance(payload, dict) and payload.get("type") == "thechat.bot_request.answered":
                 # Answers are durable in TheChat; a lost reply is simply pushed again, and the
                 # adapter applies each answer once. ``applied`` in the reply is the ack.
-                return web.json_response(self._bot_requests.handle_webhook(payload))
+                return server.json_response(self._bot_requests.handle_webhook(payload))
             if (
                 isinstance(payload, dict)
                 and payload.get("type")
@@ -459,10 +474,10 @@ class TheChatWebhookMixin:
                 )
             event = self._extract_webhook_event(payload)
         except ValueError as exc:
-            return web.json_response({"error": str(exc)}, status=400)
+            return server.json_response({"error": str(exc)}, status=400)
         except Exception:
             logger.exception("TheChat: signed webhook payload could not be handled")
-            return web.json_response({"error": "Invalid JSON"}, status=400)
+            return server.json_response({"error": "Invalid JSON"}, status=400)
 
         try:
             acceptance = await asyncio.to_thread(
@@ -476,34 +491,34 @@ class TheChatWebhookMixin:
                 "TheChat: rejected conflicting payload for invocation %s",
                 event["invocationId"],
             )
-            return web.json_response(
+            return server.json_response(
                 {"error": "Conflicting webhook invocation"},
                 status=409,
             )
         except InboundEventCapacityError:
             logger.error("TheChat: durable webhook inbox is at capacity")
-            return web.json_response(
+            return server.json_response(
                 {"error": "Webhook receiver temporarily unavailable"},
                 status=503,
             )
         except Exception:
             logger.exception("TheChat: failed to durably accept signed webhook event")
-            return web.json_response(
+            return server.json_response(
                 {"error": "Webhook receiver temporarily unavailable"},
                 status=503,
             )
         if acceptance.status == "completed":
-            return web.json_response({"ok": True, "duplicate": True})
+            return server.json_response({"ok": True, "duplicate": True})
 
         # New and pending duplicates both schedule a claimant. SQLite leases
         # ensure only one task processes the payload, while a duplicate request
         # repairs the scheduling side of an ambiguous earlier acknowledgement.
         self._schedule_durable_webhook_event(event["invocationId"])
-        return web.json_response(
+        return server.json_response(
             {"ok": True, "duplicate": acceptance.status == "pending"}
         )
 
-    def _extract_webhook_event(self, payload: Any) -> dict[str, Any]:
+    def _extract_webhook_event(self: TheChatAdapter, payload: Any) -> dict[str, Any]:
         if not isinstance(payload, dict):
             raise ValueError("Webhook payload must be a JSON object")
         if payload.get("type") != "thechat.hermes_platform.event":
