@@ -65,7 +65,7 @@ from storage_user_copy import set_last_init_error
 
 from ._fts_write_retry import fts_fail_open_for_write
 from ._schema import (
-    _fts_table_probe, _init_schema, _is_fts_write_corruption_error,
+    _enter_fts_fail_open, _fts_table_probe, _init_schema, _is_fts_write_corruption_error,
     _try_incremental_merge_fts, declared_schema_drift,
 )
 
@@ -929,8 +929,10 @@ class StoreHolder:
                             self._raise_if_db_replaced()
                     # Corrupt FTS shadow tables fail every write via the sync triggers while canonical
                     # rows are intact: detach the derived indexes atomically and retry (never rebuild here).
-                    if fts_fail_open_for_write(self, exc, retry_attempted=fts_retry_attempted,
-                                               deadline=deadline, patience_s=patience_s):
+                    if fts_fail_open_for_write(
+                        self, exc, enter_fail_open=_enter_fts_fail_open, retry_attempted=fts_retry_attempted,
+                        deadline=deadline, patience_s=patience_s,
+                    ):
                         fts_retry_attempted = True
                         continue
                     # What survives both checks is structural damage: quarantine.

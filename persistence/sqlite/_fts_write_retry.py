@@ -237,12 +237,12 @@ def _detach_stale_fts_if_marked(self, cursor: sqlite3.Cursor) -> bool:
 
 
 def fts_fail_open_for_write(
-    db, exc: sqlite3.DatabaseError, *, retry_attempted: bool, deadline: float, patience_s: float,
+    db, exc: sqlite3.DatabaseError, *, enter_fail_open, retry_attempted: bool, deadline: float, patience_s: float,
 ) -> bool:
     """True when the caller should retry the write once with FTS sync detached."""
     # A bare constraint is ambiguous: only a rollback-only trigger-on/off
     # probe can attribute it to legacy inline FTS. Canonical constraints stay errors.
-    from persistence.sqlite._schema import _enter_fts_fail_open, _is_fts_write_corruption_error
+    from persistence.sqlite._schema import _is_fts_write_corruption_error
 
     fts_failure = _is_fts_write_corruption_error(exc)
     if not fts_failure and str(exc).strip().lower() == "constraint failed":
@@ -252,5 +252,5 @@ def fts_fail_open_for_write(
     # Never rebuild on the live write path; one retry after durable detach.
     return bool(
         fts_failure and not retry_attempted
-        and _enter_fts_fail_open(db, exc, confirmed=True, deadline=deadline, patience_s=patience_s)
+        and enter_fail_open(db, exc, confirmed=True, deadline=deadline, patience_s=patience_s)
     )
