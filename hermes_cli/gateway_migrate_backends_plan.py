@@ -765,8 +765,7 @@ def launcher_template_blocker(host, launcher: Optional[dict], env_line_names: fr
         return None
     managed = host.managed_env()
     outside = _outside_reads(assignments)
-    reads = {name: outside[name] for name, _value in assignments
-             if name in _SIGN_IN_KEYS and name not in managed and outside[name]}
+    reads = {name: deps for name, deps in outside.items() if deps and name in _SIGN_IN_KEYS and name not in managed}
     if not reads:
         return None
     gateway_env, why = host.gateway_environment()
@@ -800,9 +799,9 @@ def _outside_reads(assignments: list) -> dict[str, set[str]]:
     name set earlier reads only what that line read; any other name comes from the environment."""
     from dotenv.variables import Variable, parse_variables
     outside: dict[str, set[str]] = {}
-    for name, value in assignments:
+    for name, value, exact in assignments:
         reads: set[str] = set()
-        for atom in parse_variables(value or ""):
+        for atom in (() if exact else parse_variables(value or "")):
             if isinstance(atom, Variable):
                 reads |= outside.get(atom.name, {atom.name})
         outside[name] = reads

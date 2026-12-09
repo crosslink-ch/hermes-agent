@@ -83,3 +83,16 @@ def test_exact_writer_survives_scoped_and_fresh_startup_loaders(tmp_path, monkey
         assert key not in os.environ
     finally:
         set_multiplex_active(previous)
+
+
+def test_backend_migration_does_not_treat_exact_values_as_launcher_templates(tmp_path):
+    from types import SimpleNamespace
+    from hermes_cli.gateway_migrate_backends_plan import launcher_template_blocker
+
+    host = SimpleNamespace(home=tmp_path, managed_env=dict)
+    (tmp_path / ".env").write_text(
+        'LITERAL="${LAUNCHER_ONLY}" # hermes:exact:v1\n'
+        'HERMES_DASHBOARD_BASIC_AUTH_PASSWORD=${LITERAL}\n'
+    )
+    # The launcher is unreadable: only a real outside dependency blocks the move.
+    assert launcher_template_blocker(host, None) is None
