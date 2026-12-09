@@ -6,9 +6,9 @@ OS boundary, not redacted after capture. Other transports fail before capture.
 """
 from terminal_backends.local import _make_run_env
 from terminal_backends.environment_output import _pipe_stdin
-from terminal_backends.environment import (
-        _enter_foreground_spawn, _leave_foreground_spawn, _live_foreground, _live_foreground_cond,
-    )
+from terminal_backends.environment_foreground import (
+    _enter_foreground_spawn, _leave_foreground_spawn, _unregister_foreground_spawn,
+)
 import subprocess
 import time
 
@@ -49,14 +49,15 @@ def authenticate(env, argv, password, cwd, timeout):
         password.encode("utf-8")
     except UnicodeError:
         raise NativeSudoRefused("Native sudo password is not valid UTF-8.") from None
-    if not _enter_foreground_spawn():
+    entered_epoch = _enter_foreground_spawn()
+    if entered_epoch is None:
         raise NativeSudoRefused("Native sudo was cancelled; command not started.")
     proc = None
     try:
         try:
             proc = spawn(env, argv, cwd, password + "\n", authentication=True)
         finally:
-            fenced = _leave_foreground_spawn(env, proc)
+            fenced = _leave_foreground_spawn(env, proc, entered_epoch)
         password = ""
         deadline = time.monotonic() + min(float(timeout), _AUTH_TIMEOUT)
         while not fenced and native_sudo_is_current() and time.monotonic() < deadline:
@@ -80,5 +81,4 @@ def authenticate(env, argv, password, cwd, timeout):
             writer = getattr(proc, "_hermes_stdin_thread", None)
             if writer is not None:
                 writer.join(timeout=2)
-            with _live_foreground_cond:
-                _live_foreground.pop(id(proc), None)
+            _unregister_foreground_spawn(proc)

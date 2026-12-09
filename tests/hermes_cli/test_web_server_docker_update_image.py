@@ -8,17 +8,14 @@ import hermes_cli.web_server_gateway as _web_server_gateway
 
 
 @pytest.fixture
-def client(monkeypatch, _isolate_hermes_home):
+def client(_isolate_hermes_home):
     try:
         from starlette.testclient import TestClient
     except ImportError:
         pytest.skip("fastapi/starlette not installed")
 
-    import hermes_state
-    from hermes_constants import get_hermes_home
     from hermes_cli.web_server import app, _SESSION_HEADER_NAME, _SESSION_TOKEN
 
-    monkeypatch.setattr(hermes_state, "DEFAULT_DB_PATH", get_hermes_home() / "state.db")
     test_client = TestClient(app)
     test_client.headers[_SESSION_HEADER_NAME] = _SESSION_TOKEN
     return test_client
