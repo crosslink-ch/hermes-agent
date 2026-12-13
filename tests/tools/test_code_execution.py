@@ -122,7 +122,7 @@ class TestHermesToolsGeneration(unittest.TestCase):
         ns["_call"] = lambda name, args: args
         self.assertEqual(ns["patch"]("f.py", "old", "new", False, "replace"),
                          {"path": "f.py", "old_string": "old", "new_string": "new", "replace_all": False,
-                          "mode": "replace", "patch": None, "cross_profile": False})
+                          "mode": "replace", "patch": None, "cross_profile": False, "execution_target": None})
         sent = ns["patch"](None, None, None, False, "patch", "*** Begin Patch")
         self.assertEqual((sent["patch"], sent["cross_profile"]), ("*** Begin Patch", False))
         self.assertIsNone(ns["patch"](patch="*** Begin Patch")["mode"])

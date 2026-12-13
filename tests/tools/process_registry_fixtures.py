@@ -1,7 +1,7 @@
 """Shared test fixtures and builders; no collected tests."""
 import time
 import pytest
-from tools.process_registry import (
+from terminal_backends.process_registry import (
     ProcessRegistry,
     ProcessSession,
 )
@@ -20,12 +20,12 @@ def _reset_systemd_scope_cache():
     ``INVOCATION_ID`` is set) doesn't leak into tests that mock
     ``subprocess.Popen``. Tests that exercise the probe directly reset the
     cache themselves."""
-    import tools.process_registry as _pr
+    from gateway import systemd_scope
 
-    original = _pr._SYSTEMD_SCOPE_AVAILABLE
-    _pr._SYSTEMD_SCOPE_AVAILABLE = False
+    original = systemd_scope._SYSTEMD_SCOPE_AVAILABLE
+    systemd_scope._SYSTEMD_SCOPE_AVAILABLE = False
     yield
-    _pr._SYSTEMD_SCOPE_AVAILABLE = original
+    systemd_scope._SYSTEMD_SCOPE_AVAILABLE = original
 
 
 def _make_session(

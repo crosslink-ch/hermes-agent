@@ -44,6 +44,41 @@ class TestRunConversation:
         agent.compression_enabled = False
         agent.save_trajectories = False
 
+    def test_logical_environment_turn_spans_final_cleanup(
+        self, agent, monkeypatch,
+    ):
+        """The outer AIAgent wrapper owns the lease through final cleanup."""
+        self._setup_agent(agent)
+        resp = _mock_response(content="Final answer", finish_reason="stop")
+        agent.client.chat.completions.create.return_value = resp
+
+        import tools.terminal_tool as terminal_mod
+
+        monkeypatch.setattr(terminal_mod, "_active_turn_counts", {})
+        observed = {}
+
+        def observe_cleanup(task_id):
+            observed["before_release"] = terminal_mod.active_environment_turns(task_id)
+            observed["released"] = terminal_mod.release_logical_environment_turn_for_cleanup(
+                task_id
+            )
+            observed["after_release"] = terminal_mod.active_environment_turns(task_id)
+
+        with (
+            patch.object(agent, "_persist_session"),
+            patch.object(agent, "_save_trajectory"),
+            patch.object(agent, "_cleanup_task_resources", side_effect=observe_cleanup),
+        ):
+            result = agent.run_conversation("hello", task_id="logical-turn-test")
+
+        assert result["completed"] is True
+        assert observed == {
+            "before_release": 1,
+            "released": True,
+            "after_release": 0,
+        }
+        assert terminal_mod.active_environment_turns("logical-turn-test") == 0
+
     def test_task_start_failure_closes_relay_turn_and_lease(self, agent):
         relay_lease = SimpleNamespace(
             parent_session_id="",

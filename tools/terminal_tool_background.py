@@ -93,7 +93,7 @@ def _stamp_gateway_routing(proc_session, get_session_env) -> None:
 
 
 def _spawn(process_registry, *, env, env_type, command, cwd, effective_task_id, task_id,
-           session_key, effective_pty, effective_timeout=None, resolution=None, persist_on_release: bool = False):
+           session_key, effective_pty, effective_timeout=None, resolution=None, persist_on_release: bool = False, allow_cwd_fallback: bool = False):
     common = dict(command=command, cwd=cwd, task_id=effective_task_id,
                   owner_task_id=task_id or effective_task_id, session_key=session_key, persist_on_release=persist_on_release)
     if resolution is not None and resolution.named:
@@ -107,7 +107,7 @@ def _spawn(process_registry, *, env, env_type, command, cwd, effective_task_id, 
         return process_registry.spawn_local(
             env_vars=env.env if hasattr(env, 'env') else None, use_pty=effective_pty,
             restore_login_path=True, **common)
-    return process_registry.spawn_via_env(env=env, timeout=effective_timeout or 10, **common)
+    return process_registry.spawn_via_env(env=env, timeout=effective_timeout or 10, allow_cwd_fallback=allow_cwd_fallback, **common)
 
 
 def _apply_async_support(proc_session, result_data, notify_on_complete, watch_patterns):
@@ -194,6 +194,7 @@ def spawn_background_process(
             effective_pty=effective_pty, effective_timeout=effective_timeout,
             resolution=resolution,
             persist_on_release=persist_on_release,
+            allow_cwd_fallback=not workdir,  # a named workdir is refused, never swapped for a parent
         )
         if resolution is not None:
             proc_session.target = resolution.target
@@ -207,10 +208,11 @@ def spawn_background_process(
             result_data["persist_on_release"] = True
         if resolution is not None:
             result_data.update(resolution.metadata(cwd=effective_cwd))
-        if env_type == "local" and effective_cwd:
-            from tools.environments.local import _msys_to_windows_path
+        if effective_cwd:
+            from terminal_backends.local import _msys_to_windows_path
             from tools.terminal_tool_result import _cwd_fallback_note
-            used = getattr(proc_session, "cwd", None)  # spawn_local resolves a dead cwd itself
+            # spawn_local resolves a dead cwd itself; spawn_via_env records where the sandbox fell back.
+            used = getattr(proc_session, "cwd", None)
             if used and used not in (effective_cwd, _msys_to_windows_path(effective_cwd)):
                 result_data["cwd_fallback"] = _cwd_fallback_note({"requested": effective_cwd, "used": used})
         if approval_note:
@@ -291,14 +293,15 @@ def yield_to_background_handler(
 
     def _handler(proc, output_so_far: str, held_back: str) -> dict:
         from terminal_backends.process_registry import process_registry
+        producer: dict[str, Any] = {}
+        if resolution is not None and resolution.named:
+            producer.update(target=resolution.target, backend=env_type, runtime_scope=resolution.security_scope,
+                            environment_task_key=effective_task_id, env_ref=env)
         session = process_registry.adopt_local(
             proc, command=command, cwd=cwd, task_id=effective_task_id,
             owner_task_id=task_id or effective_task_id, session_key=session_key,
-            output_so_far=output_so_far,
-            **(dict(target=resolution.target, backend=env_type,
-                    runtime_scope=resolution.security_scope if resolution.named else "",
-                    environment_task_key=effective_task_id, env_ref=env)
-               if resolution is not None and resolution.named else {}))
+            output_so_far=output_so_far + held_back,
+            **producer)
         if resolution is not None:
             session.target = resolution.target
             session.backend = env_type

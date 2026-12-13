@@ -407,12 +407,10 @@ def _check_approval_required_write(paths: list[str], task_id: str = "default",
         except Exception:
             return blocked.format(why=_APPROVAL_UNAVAILABLE)
 
-        from tools.approval import _execution_scoped_pattern_key
         if _resolution is None and execution_target is not None:
-            from tools.execution_targets import resolve_execution_target
-            _resolution = resolve_execution_target(execution_target)
+            _resolution = execution_targets.resolve_execution_target(execution_target)
         result = _approval._run_approval_gate(
-            pattern_key=pattern_key if _resolution is None else _execution_scoped_pattern_key(
+            pattern_key=pattern_key if _resolution is None else _approval._execution_scoped_pattern_key(
                 pattern_key, _resolution.target, _resolution.named, _resolution.security_scope),
             description=description,
             display_target=f"<write to {display_targets}>",
@@ -422,6 +420,11 @@ def _check_approval_required_write(paths: list[str], task_id: str = "default",
                     "without a user present to approve it. To allow flagged "
                     "actions in single-query mode, set approvals.single_query_mode: "
                     "approve in config.yaml."),
+            # The gate's clause: an unattended platform (named) or a turn Hermes started itself.
+            unattended_deny_message=blocked.format(
+                why=f"requires approval but {_approval._unattended_clause()}. To allow "
+                    "flagged actions when no user is present, set "
+                    "approvals.unattended_mode: approve in config.yaml."),
             autoapprove_log_prefix=pattern_key,
             fail_closed_when_no_human=True,
             no_human_block_message=blocked.format(why=_NO_HUMAN))
@@ -473,16 +476,15 @@ def _target_regular_file_state(filepath: str, task_id: str = "default", *, _reso
     keep ``Path.is_file`` semantics; anything not proven absent is
     ``"unavailable"`` and callers must fail closed.
     """
-    from tools.file_tools import _file_ops_uses_host_paths, _get_file_ops, _file_ops_for_resolution, _resolve_or_none
     try:
-        resolved = _resolve_or_none(filepath, task_id, _resolution)
+        resolved = file_tools._resolve_or_none(filepath, task_id, _resolution)
     except Exception:
         resolved = None
     try:
-        file_ops = _file_ops_for_resolution(task_id, _resolution) if _resolution is not None else _get_file_ops(task_id)
+        file_ops = file_tools._file_ops_for_resolution(task_id, _resolution) if _resolution is not None else file_tools._get_file_ops(task_id)
     except Exception:
         return "unavailable"
-    if _file_ops_uses_host_paths(file_ops):
+    if file_tools._file_ops_uses_host_paths(file_ops):
         # Host writes land on the resolved path, else today's HOST
         # ``_expand_tilde`` fallback — probe exactly that string.
         probe = _expand_tilde(filepath, task_id) if resolved is None else resolved
@@ -599,7 +601,7 @@ def _stale_overwrite_blocker(filepath: str, resolved: str | None, task_id: str,
     stale = file_state.check_stale(key, resolved, namespace=namespace) if resolved else None
     if stale:
         return stale
-    from tools.environments.sandbox_scope import hosted_scope
+    from terminal_backends.hosted_scope import hosted_scope
     if hosted_scope() is not None:
         # A hosted agent's path names its sandbox, where no host baseline can exist (as for any
         # remote backend, whose files the host-side existence check below never finds).
@@ -612,11 +614,10 @@ def _stale_overwrite_blocker(filepath: str, resolved: str | None, task_id: str,
             return None
         if status not in ("ok", "bad_size"):
             return f"Cannot verify the selected backend file before overwriting it ({status})."
-        from tools.file_tools import _backend_file_version, _read_tracker, _read_tracker_lock
-        with _read_tracker_lock:
-            data = _read_tracker.get(key) or {}
+        with file_tools._read_tracker_lock:
+            data = file_tools._read_tracker.get(key) or {}
             baseline = data.get("full_write_baselines", {}).get(resolved)
-        if baseline is not None and _backend_file_version(file_ops, operation_path) == baseline:
+        if baseline is not None and file_tools._backend_file_version(file_ops, operation_path) == baseline:
             return None
         return (f"{resolved} exists on the selected backend but this task has not seen "
                 "its full current content. Read every page before overwriting, or use patch.")
@@ -692,3 +693,8 @@ def _looks_like_read_file_line_numbered_content(content: str) -> bool:
 def _is_internal_file_tool_content(content: str) -> bool:
     """Return True when content is file-tool display text, not intended file bytes."""
     return _is_internal_file_status_text(content) or _looks_like_read_file_line_numbered_content(content)
+
+
+# These collaborators also import this module; resolve their attributes only at call time.
+from tools import execution_targets
+from tools import file_tools

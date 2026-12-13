@@ -11,6 +11,14 @@ per-call script ship, tool calls as request files polled via env.execute()
 scrubbing, interpreter/cwd), tools/code_execution_rpc.py (RPC servers).
 """
 
+from hermes_cli.observability import shared_metrics_loop
+from terminal_backends import backends
+from tools import code_kernel
+from tools import context as tool_context
+from tools import execution_target_lifecycle as target_registry_state
+from tools import execution_targets
+from tools import file_tools
+import contextlib
 from copy import deepcopy
 from contextvars import ContextVar
 import json
@@ -142,8 +150,8 @@ _TOOL_STUBS = {
     "search_files": ('pattern: str, target: str = "content", path: str = ".", file_glob: str = None, limit: int = 50, offset: int = 0, output_mode: str = "content", context: int = 0, order: str = "discovery", execution_target: str = None',
         '"""Search file contents (target="content") or find files by name (target="files"). Returns dict with "matches"."""',
         '{"pattern": pattern, "target": target, "path": path, "file_glob": file_glob, "limit": limit, "offset": offset, "output_mode": output_mode, "context": context, "order": order, "execution_target": execution_target}'),
-    "patch": ('path: str = None, old_string: str = None, new_string: str = None, replace_all: bool = False, mode: str = "replace", patch: str = None, cross_profile: bool = False, execution_target: str = None',
-        '"""Targeted find-and-replace (mode="replace") or V4A multi-file patches (mode="patch"). Returns dict with status."""',
+    "patch": ('path: str = None, old_string: str = None, new_string: str = None, replace_all: bool = False, mode: str = None, patch: str = None, cross_profile: bool = False, execution_target: str = None',
+        '"""Targeted find-and-replace (path + old_string + new_string) or a V4A multi-file patch (patch alone). Returns dict with status."""',
         '{"path": path, "old_string": old_string, "new_string": new_string, "replace_all": replace_all, "mode": mode, "patch": patch, "cross_profile": cross_profile, "execution_target": execution_target}'),
     "terminal": ("command: str, timeout: int = None, workdir: str = None, execution_target: str = None",
         '"""Run a shell command (foreground only). Returns dict with "output" and "exit_code"."""',
@@ -418,18 +426,15 @@ def _call(tool_name, args):
 def _get_or_create_env(task_id: str, target=None, expected_target_scope=None):
     """Reuse the selected terminal/file environment instead of duplicating sandboxes."""
     if target:
-        from tools.execution_targets import resolve_execution_target
-        resolution = resolve_execution_target(target)
+        resolution = execution_targets.resolve_execution_target(target)
         if expected_target_scope and resolution.security_scope != expected_target_scope:
             raise ValueError(f"Execution target {target!r} changed while execute_code was running")
         if resolution.named:
-            from tools.file_tools import _file_ops_for_resolution
             try:
-                ops = _file_ops_for_resolution(task_id, resolution)
+                ops = file_tools._file_ops_for_resolution(task_id, resolution)
             except RuntimeError as exc:
                 raise ValueError(str(exc)) from exc
             return ops.env, resolution.backend
-    from tools.terminal_tool_backends import (_container_config_from_config, _create_environment, _ssh_config_from_config, _local_config_from_config)
     from tools.terminal_tool import (
         _active_environments, _env_lock, _get_env_config, _last_activity,
         _start_cleanup_thread, _creation_locks, _creation_locks_lock, _task_env_overrides,
@@ -459,15 +464,15 @@ def _get_or_create_env(task_id: str, target=None, expected_target_scope=None):
         if _is_container_backend(env_type):
             # Shared shaper: execute_code's own key subset dropped docker_extra_args / docker_forward_env /
             # docker_env, so a sandbox created from this path lost the operator's configured settings.
-            container_config = _container_config_from_config(config)
+            container_config = backends._container_config_from_config(config)
         logger.info("Creating new %s environment for execute_code task %s...",
                      env_type, str(effective_task_id)[:48])
-        env = _create_environment(
+        env = backends._create_environment(
             env_type=env_type, image=_select_image(env_type, overrides, config),
             cwd=overrides.get("cwd") or config["cwd"], timeout=config["timeout"],
-            ssh_config=_ssh_config_from_config(config) if env_type == "ssh" else None,
+            ssh_config=backends._ssh_config_from_config(config) if env_type == "ssh" else None,
             container_config=container_config,
-            local_config=_local_config_from_config(config) if env_type == "local" else None,
+            local_config=backends._local_config_from_config(config) if env_type == "local" else None,
             task_id=effective_task_id, host_cwd=_resolve_task_host_cwd(config, task_id),
         )
         with _env_lock:
@@ -486,15 +491,13 @@ def _inherit_execution_target(tool_name, tool_args, execution_target,
         "terminal", "read_file", "write_file", "patch", "search_files"
     }:
         return tool_args
-    from tools.execution_targets import (resolve_live_execution_target,
-                                         validate_execution_target_args)
     if execution_target_scope:
-        live = resolve_live_execution_target(execution_target)
+        live = execution_targets.resolve_live_execution_target(execution_target)
         if live.security_scope != execution_target_scope:
             raise ValueError(f"Execution target {execution_target!r} changed while execute_code was running")
     if type(tool_args) is not dict:
         raise ValueError("Nested target-aware RPC arguments must be a plain JSON object")
-    validate_execution_target_args(tool_name, tool_args)
+    execution_targets.validate_execution_target_args(tool_name, tool_args)
     requested = tool_args.get("execution_target")
     if requested is not None and requested != execution_target:
         raise ValueError(f"execute_code RPC is bound to target {execution_target!r}; "
@@ -510,8 +513,7 @@ def _dispatch_rpc_tool(handler, tool_name, tool_args, task_id, execution_target_
     """Dispatch a nested RPC using the snapshot approved for the outer script."""
     if execution_target_config is None:
         return handler(tool_name, tool_args, task_id=task_id)
-    from tools.execution_targets import execution_target_config_scope
-    with execution_target_config_scope(execution_target_config):
+    with execution_targets.execution_target_config_scope(execution_target_config):
         return handler(tool_name, tool_args, task_id=task_id)
 
 
@@ -531,8 +533,7 @@ def _frozen_target_config(resolution):
         targets[default] = {"backend": "__blocked__"}
     frozen = {"terminal": {**target, "targets": targets, "default_target": default}}
     if resolution.provider is not None:
-        from tools.execution_target_lifecycle import REGISTRY_METADATA_KEY, runtime_record_metadata_entry
-        frozen[REGISTRY_METADATA_KEY] = {"records": [runtime_record_metadata_entry(
+        frozen[target_registry_state.REGISTRY_METADATA_KEY] = {"records": [target_registry_state.runtime_record_metadata_entry(
             execution_target=resolution.target, provider=resolution.provider,
             owner_id=resolution.owner_id, generation=resolution.generation,
             state="ready", status="active")], "diagnostics": []}
@@ -769,14 +770,12 @@ def _execute_remote(code: str, task_id: Optional[str], enabled_tools: Optional[l
     _cfg = _load_config()
     timeout, max_tool_calls = _cfg.get("timeout", DEFAULT_TIMEOUT), _cfg.get("max_tool_calls", DEFAULT_MAX_TOOL_CALLS)
     sandbox_tools, effective_task_id = _sandbox_tools_for(enabled_tools), task_id or "default"
-    from tools.execution_targets import resolve_execution_target
-    resolution = resolve_execution_target(target)
+    resolution = execution_targets.resolve_execution_target(target)
     if expected_target_scope and resolution.security_scope != expected_target_scope:
         return _error_result(f"Execution target {target!r} changed while execute_code was running")
     operation_cwd = None
     if target and mode == "project":
-        from tools.file_tools import _authoritative_workspace_root
-        operation_cwd = _authoritative_workspace_root(
+        operation_cwd = file_tools._authoritative_workspace_root(
             effective_task_id, target, _resolution=resolution)
     env, env_type = (_get_or_create_env(effective_task_id, target, expected_target_scope)
                      if target else _get_or_create_env(effective_task_id))
@@ -871,9 +870,8 @@ def execute_code(
         from tools.code_execution_lifecycle import lifecycle_guard_rejection
         if (_rejection := lifecycle_guard_rejection(code)) is not None:
             return tool_error(_rejection)
-    from tools.execution_targets import resolve_execution_target
     try:
-        resolution = resolve_execution_target(execution_target)
+        resolution = execution_targets.resolve_execution_target(execution_target)
     except (ValueError, OSError) as exc:
         return tool_error(str(exc))
     from tools.terminal_tool import _get_env_config, _docker_has_host_access
@@ -886,8 +884,8 @@ def execute_code(
     # script before either dispatch path spawns it — in this (tool-executor) thread, which holds
     # the session context. A Docker sandbox with host bind mounts gets no container fast-path.
     # See #30882.
-    from tools.approval import check_execute_code_guard
-    _guard_kwargs = {"has_host_access": _docker_has_host_access(_env_config)}
+    from approval.gate import check_execute_code_guard
+    _guard_kwargs: dict[str, Any] = {"has_host_access": _docker_has_host_access(_env_config)}
     if resolution.named:
         _guard_kwargs.update(
             execution_target=resolution.target,
@@ -904,12 +902,10 @@ def execute_code(
     if _guard.get("user_approved"):
         from tools.context import clear_current_thread_interrupt
         clear_current_thread_interrupt()
-    from contextlib import nullcontext
     from hermes_cli.observability.shared_metrics_loop import record_execution_backend
-    from tools.environments.sandbox_scope import hosted_scope
-    from tools.execution_targets import execution_target_config_scope
-    scope = (execution_target_config_scope(_frozen_target_config(resolution))
-             if resolution.named else nullcontext())
+    from terminal_backends.hosted_scope import hosted_scope
+    scope = (execution_targets.execution_target_config_scope(_frozen_target_config(resolution))
+             if resolution.named else contextlib.nullcontext())
     with scope:
         token = _bound_code_target.set(resolution.target if resolution.named else None)
         try:
@@ -940,27 +936,26 @@ def execute_code(
 
 def _execute_local(code, task_id, enabled_tools, reset, resolution, *, session_id=None, turn_id=None,
                    conversation_id=None):
-    from tools.interrupt import is_interrupted as _is_interrupted
     # Session kernels are always on locally (one interpreter per conversation); the guards above
     # already ran for this cell, and the kernel path shares env builder, RPC server and redaction.
-    from tools.code_kernel import execute_in_session_kernel
     _cfg = _load_config()
     _mode = _get_execution_mode()
-    child_cwd = _resolve_child_cwd(_mode, "", task_id=task_id or "")
     if resolution.named and _mode == "project":
-        from tools.file_tools import _authoritative_workspace_root
-        child_cwd = _authoritative_workspace_root(
-            task_id or "default", resolution.target, _resolution=resolution) or child_cwd
+        # The frozen nondefault cell deliberately has no usable default. Never consult its cwd.
+        child_cwd = file_tools._authoritative_workspace_root(
+            task_id or "default", resolution.target, _resolution=resolution) or ""
+        _missing_cwd = ""
+    else:
+        child_cwd, _missing_cwd = _child_cwd_ladder(_mode, "", task_id=task_id or "")
     # The mode is part of the kernel's identity, not an execution toggle there.
     kernel_mode = f"{_mode}@target:{resolution.security_scope}" if resolution.named else _mode
-    from hermes_cli.observability.shared_metrics_loop import record_execution_backend
-    return record_execution_backend("code", "local", execute_in_session_kernel(
+    return shared_metrics_loop.record_execution_backend("code", "local", code_kernel.execute_in_session_kernel(
         code, task_id=task_id or "", mode=kernel_mode, child_python=_resolve_child_python(_mode),
-        child_cwd=child_cwd,
+        child_cwd=child_cwd, missing_cwd=_missing_cwd,
         sandbox_tools=frozenset(_sandbox_tools_for(enabled_tools)),
         timeout=_cfg.get("timeout", DEFAULT_TIMEOUT),
         max_tool_calls=_cfg.get("max_tool_calls", DEFAULT_MAX_TOOL_CALLS),
-        reset=bool(reset), is_interrupted=_is_interrupted,
+        reset=bool(reset), is_interrupted=tool_context.is_interrupted,
         session_id=session_id, turn_id=turn_id, conversation_id=conversation_id,
     ))
 
@@ -1089,8 +1084,7 @@ def _execute_code_handler(args: dict, **kwargs) -> str:
     """Redirect misdirected calls (terminal's ``command`` arg, non-string ``code``) with an
     actionable error before dispatching to ``execute_code``."""
     try:
-        from tools.execution_targets import validate_execution_target_args
-        validate_execution_target_args("execute_code", args)
+        execution_targets.validate_execution_target_args("execute_code", args)
     except (ValueError, OSError) as exc:
         return tool_error(str(exc))
     if "code" not in args and "command" in args:

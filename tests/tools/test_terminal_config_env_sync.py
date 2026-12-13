@@ -90,7 +90,9 @@ def test_classic_cli_bridges_named_default_target(tmp_path):
     )
     assert json.loads(ignored.stdout.strip().splitlines()[-1]) == [False, "local"]
 
-    gateway_env = ignored_env.copy()
+    # v1 ignores user configuration on every surface when requested. A normal gateway
+    # must still load its own named default rather than inheriting a CLI override.
+    gateway_env = env.copy()
     gateway_env["_HERMES_GATEWAY"] = "1"
     gateway = subprocess.run(
         [

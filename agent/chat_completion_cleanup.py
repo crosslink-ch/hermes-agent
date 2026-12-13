@@ -31,7 +31,7 @@ def cleanup_task_resources(agent, task_id: str) -> None:
     except Exception as e:
         logger.warning("Failed to cleanup VM for task %s: %s", task_id, e, exc_info=True)
 
-    from tools.browser_session_cloud import is_headed_mode
+    from browser.session_cloud import is_headed_mode
     headed = is_headed_mode()
     if headed:
         if agent.verbose_logging:

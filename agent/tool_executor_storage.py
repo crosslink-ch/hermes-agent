@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 from typing import Any, Optional
-from tools.budget_config import BudgetConfig
+from tools.results import BudgetConfig
 
 def _record_persisted_path_for_stub(agent, tool_call_id: str, function_result) -> None:
     """Record the spillover file path so a later result-reference stub can't dangle (best-effort)."""
@@ -50,3 +50,38 @@ def _parse_tool_arguments(raw_arguments: Any) -> tuple[dict, Optional[str]]:
         {"error": "Invalid tool arguments", "message": "Tool arguments must be a valid JSON object; tool was not executed."},
         ensure_ascii=False,
     )
+
+
+def _persist_multimodal_text_parts(
+    result: dict, tool_name: str, tool_call_id: str, env, budget: BudgetConfig,
+    *, allow_host_without_env: bool = True,
+) -> dict:
+    """Spill oversized TEXT parts of a multimodal envelope through the same persistence policy as
+    string results (#95429). A ``browser_exec`` call that captured a screenshot bakes its full
+    stdout into the envelope's text part, which used to bypass ``maybe_persist_tool_result``
+    entirely and ride every later request inline. Image parts are left untouched (their size is
+    governed by the vision embed budget); a fresh dict is returned so history is never mutated."""
+    from agent.tool_executor import maybe_persist_tool_result
+    parts = result.get("content") or []
+    bounded_parts, first_replacement, spilled = [], None, 0
+    for part in parts:
+        text = part.get("text") if isinstance(part, dict) and part.get("type") == "text" else None
+        if isinstance(text, str):
+            # One spill file per part: a second oversized part under the same id would overwrite the first's file.
+            part_id = tool_call_id if not spilled else f"{tool_call_id}_part{spilled}"
+            replaced = maybe_persist_tool_result(content=text, tool_name=tool_name, tool_use_id=part_id,
+                                                 env=env, config=budget, allow_host_without_env=allow_host_without_env)
+            if replaced != text:
+                part = {**part, "text": replaced}
+                first_replacement = first_replacement or replaced
+                spilled += 1
+        bounded_parts.append(part)
+    if first_replacement is None:
+        return result
+    bounded = {**result, "content": bounded_parts}
+    summary = bounded.get("text_summary")
+    # The summary is a subset of the (already spilled) part text: reuse that bounded reference instead
+    # of a second persist under the same id, which would overwrite the spill file with the summary.
+    if isinstance(summary, str) and len(summary) > budget.resolve_threshold(tool_name):
+        bounded["text_summary"] = first_replacement
+    return bounded

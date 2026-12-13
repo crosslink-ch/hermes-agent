@@ -1,11 +1,11 @@
 import subprocess
 import threading
 
-from tools.environments import docker as docker_env
+from terminal_backends import docker as docker_env
 
 
 def test_storage_owner_barrier_is_held_through_init_session(monkeypatch, tmp_path):
-    from tools.environments import base as environment_base
+    from terminal_backends import environment as environment_base
 
     monkeypatch.setattr(docker_env, "find_docker", lambda: "/usr/bin/docker")
     monkeypatch.setattr(docker_env, "_get_active_profile_name", lambda: "default")

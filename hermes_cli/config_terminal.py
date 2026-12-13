@@ -1,7 +1,7 @@
 """Terminal config inheritance and the legacy child-environment bridge."""
 from __future__ import annotations
 
-from typing import Any, Optional
+from typing import Any, MutableMapping, Optional
 
 def _terminal_env_value(value: Any) -> str:
     from hermes_cli.config import json
@@ -25,7 +25,7 @@ def terminal_config_owned_env_vars(terminal_config: Any) -> set[str]:
         and _terminal_config_value_is_bridgeable(key, terminal_config[key])}
 
 
-def effective_terminal_config(terminal_cfg: dict[str, Any]) -> dict[str, Any]:
+def effective_terminal_config(terminal_cfg: dict[str, Any] | None) -> dict[str, Any]:
     """Return the flat settings represented by the configured default target.
 
     Legacy/runtime-adjacent consumers still use ``TERMINAL_*`` variables to
@@ -71,7 +71,7 @@ def _is_ssh_remote_tilde_cwd(backend: str, cwd: str) -> bool:
 
 def apply_terminal_config_to_env(
     *, env: Optional[dict[str, str]] = None, config: Optional[dict[str, Any]] = None,
-    override: Optional[bool] = None) -> dict[str, str]:
+    override: Optional[bool] = None) -> MutableMapping[str, str]:
     """Bridge ``terminal.*`` config into the env vars terminal tools read.
     ``tools.terminal_tool`` is environment-driven because it also runs in child processes (TUI,
     dashboard PTY, gateway workers); this gives those launch paths the same bridge as the CLI
@@ -80,7 +80,8 @@ def apply_terminal_config_to_env(
     from hermes_cli.config import TERMINAL_CONFIG_ENV_MAP, _is_ssh_remote_tilde_cwd, _terminal_config_value_is_bridgeable, _terminal_env_value, effective_terminal_config, load_config_readonly, os, read_raw_config
     target = os.environ if env is None else env
 
-    raw_terminal_cfg = read_raw_config().get("terminal")
+    from hermes_cli.config_backend import user_config_ignored
+    raw_terminal_cfg = None if user_config_ignored() else read_raw_config().get("terminal")
     file_has_terminal_config = isinstance(raw_terminal_cfg, dict)
     raw_terminal_cfg = raw_terminal_cfg if file_has_terminal_config else {}
     should_override = file_has_terminal_config if override is None else override
@@ -90,9 +91,6 @@ def apply_terminal_config_to_env(
     if not isinstance(terminal_cfg, dict):
         return target
     terminal_cfg = effective_terminal_config(terminal_cfg)
-    terminal_backend = str(
-        terminal_cfg.get("backend") or terminal_cfg.get("env_type") or "local"
-    ).strip().lower()
 
     # A caller-supplied config is its own source of explicit keys; otherwise only keys present
     # in raw config.yaml may override existing env values (DEFAULT_CONFIG keys are backfill-only).
@@ -124,3 +122,12 @@ def apply_terminal_config_to_env(
         if (should_override and cfg_key in explicit_keys) or env_var not in target:
             target[env_var] = _terminal_env_value(value)
     return target
+
+
+def legacy_terminal_settings(config: Optional[dict[str, Any]] = None) -> dict[str, Any]:
+    """Resolve the classic CLI environment when a runtime registration first needs a flat default.
+
+    Importing the terminal at config-load time would run tool discovery before the profile is bound.
+    """
+    from tools.terminal_tool import _get_env_config
+    return _get_env_config(config)

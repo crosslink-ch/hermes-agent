@@ -6,6 +6,7 @@ from io import StringIO
 import subprocess
 import tempfile
 import weakref
+from types import SimpleNamespace
 
 import pytest
 

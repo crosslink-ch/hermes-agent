@@ -219,7 +219,7 @@ def test_nested_dispatch_preserves_complete_runtime_generation_identity(
     registry_home,
     tmp_path,
 ):
-    from tools import approval as approval_mod
+    from approval import gate as approval_mod
     from tools import code_execution_tool as code_mod
 
     write_provider_fragment_for_tests(
@@ -273,7 +273,7 @@ def test_nested_approval_identity_distinguishes_same_config_generations(
     registry_home,
     tmp_path,
 ):
-    from tools import approval as approval_mod
+    from approval import gate as approval_mod
     from tools import code_execution_tool as code_mod
 
     def nested_approval_key(frozen):

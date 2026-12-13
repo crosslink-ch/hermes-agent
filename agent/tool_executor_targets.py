@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 _TARGET_RESULT_TOOLS = {
-    "terminal", "read_file", "write_file", "patch", "search_files", "execute_code", "process",
+    "terminal", "read_file", "write_file", "patch", "search_files", "execute_code", "process_manage", "process",
 }
 
 def _ensure_file_checkpoint(agent, function_name: str, function_args: dict, effective_task_id: str) -> None:
@@ -14,7 +14,7 @@ def _ensure_file_checkpoint(agent, function_name: str, function_args: dict, effe
         return
     from agent.file_safety import is_nt_namespace_path
     from tools.execution_targets import resolve_execution_target
-    from tools.file_tools_paths import _resolve_path_for_task, container_backend_for_task
+    from terminal_backends.workspace_paths import _resolve_path_for_task, container_backend_for_task
 
     # The raw NT-namespace check precedes all path resolution (which can itself
     # initiate outbound SMB authentication on Windows).
@@ -26,12 +26,12 @@ def _ensure_file_checkpoint(agent, function_name: str, function_args: dict, effe
     ):
         return  # Never checkpoint a container/remote path on the host.
     if resolution.named:
-        from tools.terminal_tool import get_session_cwd
-        cwd = (get_session_cwd(effective_task_id or "default", _resolution=resolution)
+        from tools.terminal_tool import get_session_cwd, session_cwd_key
+        cwd = (get_session_cwd(session_cwd_key(effective_task_id or "default"), _resolution=resolution)
                or resolution.config.get("cwd"))
         # Match the file tool's tilde/MSYS conversion and host symlink
         # resolution, but anchor a relative path to this selected target.
-        from tools.file_tools_paths import _anchor, _host_text
+        from terminal_backends.workspace_paths import _anchor, _host_text
         resolved_path = _anchor(_host_text(file_path, False),
                                 lambda: cwd or os.getcwd(), False)
     else:
@@ -89,9 +89,9 @@ def _active_env_for_tool_result(task_id: str, tool_name: str, args: dict, result
     cross the execution boundary.
     """
     from agent.tool_executor import _result_environment, _result_target_identity
-    if tool_name == "process" and args.get("session_id"):
+    if tool_name in {"process", "process_manage"} and args.get("session_id"):
         try:
-            from tools.process_registry import process_registry
+            from terminal_backends.process_registry import process_registry
             record = process_registry.get(args["session_id"])
             if record is not None and record.env_ref is not None:
                 return record.env_ref
@@ -113,13 +113,13 @@ def _selected_local_target_cwd(
         return None
     try:
         from tools.execution_targets import resolve_execution_target
-        from tools.terminal_tool import get_session_cwd
+        from tools.terminal_tool import get_session_cwd, session_cwd_key
         resolution = resolve_execution_target(args.get("execution_target"))
         if resolution.backend != "local" or (
             runtime_scope is not None and resolution.security_scope != runtime_scope
         ):
             return None
-        return (get_session_cwd(task_id, _resolution=resolution)
+        return (get_session_cwd(session_cwd_key(task_id), _resolution=resolution)
                 or resolution.config.get("cwd"))
     except (ValueError, OSError):
         return None

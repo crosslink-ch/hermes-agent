@@ -2,7 +2,7 @@
 from __future__ import annotations
 import json
 from types import SimpleNamespace
-from tools import approval_context
+from approval import context as approval_context
 from tests.tools.named_target_fixtures import _named_config
 
 pytest_plugins = ["tests.tools.named_target_fixtures"]
@@ -36,7 +36,7 @@ def test_model_facing_handlers_reject_removed_target_selector(
 def test_sudo_cache_and_nopasswd_probe_are_target_scoped(
     monkeypatch, isolated_target_state,
 ):
-    from tools import terminal_tool_sudo as sudo_mod
+    from terminal_backends import sudo as sudo_mod
 
     sudo_mod._reset_cached_sudo_passwords()
     sudo_mod._set_cached_sudo_password("local-secret", "local", "local")
@@ -88,7 +88,7 @@ def test_sudo_cache_and_nopasswd_probe_are_target_scoped(
 
 
 def test_command_approval_payload_and_observer_include_target_metadata(monkeypatch):
-    from tools import approval as approval_mod
+    from approval import gate as approval_mod
 
     first = approval_mod._execution_scoped_pattern_key(
         "danger", "devbox", True, "scope-one",
@@ -139,7 +139,7 @@ def test_command_approval_payload_and_observer_include_target_metadata(monkeypat
 
 
 def test_execute_code_approval_payload_includes_target_metadata(monkeypatch):
-    from tools import approval as approval_mod
+    from approval import gate as approval_mod
 
     monkeypatch.setenv("HERMES_GATEWAY_SESSION", "1")
     monkeypatch.setattr(approval_context, "_get_approval_mode", lambda: "manual")
@@ -193,7 +193,7 @@ def test_gateway_script_guard_reads_selected_named_target_cwd(
     )
     monkeypatch.setenv("_HERMES_GATEWAY", "1")
     monkeypatch.setattr(
-        "tools.process_registry._is_supervised_gateway_process", lambda: True,
+        "gateway.systemd_scope._is_supervised_gateway_process", lambda: True,
     )
 
     result = json.loads(terminal_mod.terminal_tool(

@@ -9,6 +9,7 @@ a per-path lock; every method is a no-op under ``HERMES_DISABLE_FILE_STATE_GUARD
 """
 from __future__ import annotations
 
+from tools import execution_targets
 import os
 import threading
 import time
@@ -219,7 +220,7 @@ class FileStateRegistry:
                     out[str(_raw_task_id(writer_tid))].append(self._display_path(p))
         return dict(out)
 
-    def known_reads(self, task_id: str) -> list[str]:
+    def known_reads(self, task_id: TaskKey) -> list[str]:
         """Resolved paths this agent has read."""
         if _disabled():
             return []
@@ -239,7 +240,7 @@ class FileStateRegistry:
                         seen.add(read_path)
             return reads
 
-    def forget_task(self, task_id: str) -> None:
+    def forget_task(self, task_id: TaskKey) -> None:
         """Release read stamps and writer claims owned by a task after its lifecycle ends.
 
         A finished task is not a concurrent sibling: leaving its writer claims behind makes
@@ -304,9 +305,8 @@ def writes_since(exclude_task_id: str, since_ts: float, paths: Iterable[str | Pa
 def known_reads(task_id: TaskKey) -> list[str]:
     reads = _registry.known_reads(task_id)
     try:
-        from tools.execution_targets import resolve_execution_target
 
-        scoped = resolve_execution_target().scope_task_key(task_id)
+        scoped = execution_targets.resolve_execution_target().scope_task_key(task_id)
     except (ValueError, OSError):
         scoped = task_id
     if scoped != task_id:

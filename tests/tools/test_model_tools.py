@@ -167,7 +167,7 @@ class TestHandleFunctionCall:
             lambda _name, args: approved.append(dict(args)) or None,
         )
         monkeypatch.setattr(
-            "model_tools.registry.dispatch",
+            "tools.calls.registry.dispatch",
             lambda name, args, **kwargs: (
                 dispatched.append((name, dict(args), kwargs))
                 or json.dumps({"ok": True})
@@ -218,7 +218,7 @@ class TestHandleFunctionCall:
             lambda _name, args: approved.append(dict(args)) or None,
         )
         monkeypatch.setattr(
-            "model_tools.registry.dispatch",
+            "tools.calls.registry.dispatch",
             lambda *args, **kwargs: dispatched.append((args, kwargs)) or "{}",
         )
 
@@ -270,7 +270,7 @@ class TestHandleFunctionCall:
 
         try:
             with (
-                patch("model_tools.registry.dispatch", side_effect=dispatch),
+                patch("tools.calls.registry.dispatch", side_effect=dispatch),
                 patch(
                     "hermes_cli.plugins.has_hook",
                     side_effect=lambda name: name == "pre_tool_call",
@@ -318,7 +318,7 @@ class TestHandleFunctionCall:
 
         try:
             with (
-                patch("model_tools.registry.dispatch", side_effect=dispatch),
+                patch("tools.calls.registry.dispatch", side_effect=dispatch),
                 patch("hermes_cli.plugins.has_hook", return_value=False),
                 patch(
                     "acp_adapter.edit_approval.maybe_require_edit_approval",
@@ -356,7 +356,7 @@ class TestHandleFunctionCall:
                 "acp_adapter.edit_approval.maybe_require_edit_approval",
                 return_value=None,
             ) as edit_approval,
-            patch("model_tools.registry.dispatch", return_value="{}") as dispatch,
+            patch("tools.calls.registry.dispatch", return_value="{}") as dispatch,
         ):
             result = json.loads(handle_function_call(
                 "write_file",
@@ -392,7 +392,7 @@ class TestHandleFunctionCall:
             lambda *_args, **_kwargs: None,
         )
         monkeypatch.setattr(
-            "model_tools.registry.dispatch",
+            "tools.calls.registry.dispatch",
             lambda name, args, **kwargs: (
                 dispatched.append((name, dict(args), kwargs))
                 or json.dumps({"ok": True})
@@ -517,7 +517,7 @@ class TestHandleFunctionCall:
             patch(
                 "acp_adapter.edit_approval.maybe_require_edit_approval"
             ) as edit_approval,
-            patch("model_tools.registry.dispatch") as dispatch,
+            patch("tools.calls.registry.dispatch") as dispatch,
         ):
             result = json.loads(handle_function_call(
                 "write_file",

@@ -49,7 +49,8 @@ class _TerminalSlot:
         try:
             # Read policy only. _plan_execution/_acquire_env resolve cwd and
             # shell state later, after the previous result has been persisted.
-            config = tt._get_env_config()
+            resolution = tt._target_resolution(ref.args.get("execution_target"))
+            config = tt._get_env_config(dict(resolution.config)) if resolution.named else tt._get_env_config()
             if isinstance(ref.args.get("command"), str):
                 from approval.context import set_current_observability_context, reset_current_observability_context
                 tokens = set_current_observability_context(
@@ -61,8 +62,12 @@ class _TerminalSlot:
                     command = ref.args["command"]
                     if not ref.args.get("background"):
                         command = tt.trailing_amp_background_command(command) or command
-                    self.guard_key = (command, config["env_type"], tt._docker_has_host_access(config))
-                    self.decision = tt._check_all_guards(*self.guard_key)
+                    guard = (command, config["env_type"], tt._docker_has_host_access(config))
+                    scope = resolution.security_scope if resolution.named else ""
+                    self.decision = tt._check_all_guards(*guard, execution_target=resolution.target,
+                        execution_backend=resolution.backend, execution_target_named=resolution.named,
+                        execution_target_scope=scope)
+                    self.guard_key = (*guard, scope)
                 finally:
                     reset_current_observability_context(tokens)
         finally:
@@ -219,7 +224,7 @@ def register_prepared_approval(session_key, entry):
         slot.batch.pending_approvals.append((session_key, entry))
 
 
-def consume_prepared_guard(command, env_type, has_host_access):
+def consume_prepared_guard(command, env_type, has_host_access, target_scope=""):
     slot = _slot.get()
     if slot is None or slot.preparing:
         return None
@@ -236,7 +241,7 @@ def consume_prepared_guard(command, env_type, has_host_access):
         return None
     from approval.context import _approval_tool_call_id
     if (_approval_tool_call_id.get() != slot.parsed.ref(slot.batch.task_id).call_id
-            or slot.guard_key != (command, env_type, has_host_access)):
+            or slot.guard_key != (command, env_type, has_host_access, target_scope)):
         return None
     decision, slot.decision = slot.decision, None  # single-use, even for identical calls
     # Batching exists to publish the human asks together. An approval nobody answered (/yolo,

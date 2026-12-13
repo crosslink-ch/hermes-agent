@@ -175,7 +175,7 @@ def test_named_local_target_checkpoint_uses_target_cwd(tmp_path, monkeypatch):
         },
     )
     monkeypatch.setattr(
-        "tools.checkpoint_manager._resolve_checkpoint_base",
+        "agent.checkpoints.manager._resolve_checkpoint_base",
         lambda: tmp_path / "checkpoints",
     )
     manager = CheckpointManager(enabled=True)

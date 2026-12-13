@@ -6,6 +6,7 @@ local UDS/TCP socket, ``_rpc_poll_loop`` polls a remote filesystem for request
 files via ``env.execute()``.
 """
 
+
 import base64
 import json
 import logging
@@ -37,23 +38,25 @@ def _inherited_rpc_authority(execution_target, execution_target_scope,
     """
     if execution_target is not None:
         return execution_target, execution_target_scope, execution_target_config
-    from tools.code_execution_tool import _bound_code_target, _frozen_target_config
-    target = _bound_code_target.get()
+    target = code_execution_tool._bound_code_target.get()
     if not target:
         return None, None, None
-    from tools.execution_targets import resolve_execution_target
-    resolution = resolve_execution_target(target)
-    return target, resolution.security_scope, _frozen_target_config(resolution)
+    resolution = execution_targets.resolve_execution_target(target)
+    return target, resolution.security_scope, code_execution_tool._frozen_target_config(resolution)
+
+
+def dispatch_sandbox_call(tool_name: str, tool_args: dict, task_id: str, **identity) -> str:
+    """Run one tool call a sandbox script made, then record it like the same call made directly."""
+    with programmatic_file_read():
+        result = tool_calls.handle_function_call(tool_name, tool_args, task_id=task_id, **identity)
+    note_nested_tool_call(tool_name, tool_args, task_id, result)
+    return result
 
 
 def _default_dispatch(task_id, session_id=None, turn_id=None, conversation_id=None):
-    from model_tools import handle_function_call
-    from tools.file_tools_read_tracking import programmatic_file_read
-
     def dispatch(tool_name, tool_args):
-        with programmatic_file_read():
-            return handle_function_call(tool_name, tool_args, task_id=task_id, session_id=session_id,
-                                        turn_id=turn_id, conversation_id=conversation_id)
+        return dispatch_sandbox_call(tool_name, tool_args, task_id, session_id=session_id,
+                                     turn_id=turn_id, conversation_id=conversation_id)
     return dispatch
 
 
@@ -61,15 +64,14 @@ def _target_bound_dispatch(task_id, session_id=None, turn_id=None, conversation_
                            execution_target=None, execution_target_scope=None,
                            execution_target_config=None):
     """The default dispatch, with every nested call bound to the execute_code target that owns the script."""
-    from tools.code_execution_tool import _dispatch_rpc_tool, _inherit_execution_target
     execution_target, execution_target_scope, execution_target_config = _inherited_rpc_authority(
         execution_target, execution_target_scope, execution_target_config)
     inner = _default_dispatch(task_id, session_id, turn_id, conversation_id)
 
     def dispatch(tool_name, tool_args):
-        bound_args = _inherit_execution_target(
+        bound_args = code_execution_tool._inherit_execution_target(
             tool_name, tool_args, execution_target, execution_target_scope)
-        return _dispatch_rpc_tool(lambda name, args, task_id=None: inner(name, args), tool_name, bound_args,
+        return code_execution_tool._dispatch_rpc_tool(lambda name, args, task_id=None: inner(name, args), tool_name, bound_args,
                                   task_id, execution_target_config)
     return dispatch
 
@@ -304,3 +306,8 @@ def _rpc_poll_loop(env, rpc_dir: str, task_id: str, tool_call_log: list, tool_ca
                 logger.debug("RPC poll error: %s", e, exc_info=True)
         if not stop_event.is_set():
             stop_event.wait(poll_interval)
+
+
+# These collaborators also import this module; resolve their attributes only at call time.
+from tools import code_execution_tool
+from tools import execution_targets

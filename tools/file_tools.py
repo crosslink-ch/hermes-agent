@@ -6,6 +6,10 @@ Companions: ``file_tools_paths`` (task-aware resolution), ``file_tools_write_gua
 staleness state).
 """
 
+from terminal_backends import hosted_scope as sandbox_scope
+from terminal_backends import workspace_paths
+from tools import execution_targets
+from importlib import import_module
 import base64
 import binascii
 import errno
@@ -19,8 +23,8 @@ import stat
 import threading
 import time
 from contextlib import ExitStack
-from pathlib import Path, PurePosixPath
-from typing import Any
+from pathlib import Path, PurePath, PurePosixPath
+from typing import Any, Hashable, Optional
 
 from agent.file_safety import get_nt_namespace_error, get_read_block_error, is_blocked_device_path
 from tools.results import GUARDRAIL_REFUSAL_KEY
@@ -35,7 +39,8 @@ from tools.file_operations_common import (
 from tools import file_state
 from hermes_platform.host import facts
 from agent.redact import _is_secret_file_arg, redact_sensitive_text
-from tools.file_tools_paths import (
+from terminal_backends.backends import task_env_type
+from terminal_backends.workspace_paths import (
     _expand_tilde, _hosted_tilde, _resolve_entry_for_task as _legacy_entry_path, _path_resolution_warning, _resolve_base_dir as _legacy_base_dir,
     _resolve_path_for_task as _legacy_resolve_path,
     _authoritative_workspace_root as _legacy_workspace_root)
@@ -189,8 +194,7 @@ def _rewrite_v4a_patch_paths_for_target(patch: str, path_to_resolved: dict, path
 def _backend_v4a_patch(patch: str, task_id="default", execution_target=None, *,
                        _resolution=None, path_to_resolved=None) -> str:
     """Anchor remote patch headers to the same paths used for locking and staleness."""
-    from tools.execution_targets import resolve_execution_target
-    resolution = _resolution or resolve_execution_target(execution_target)
+    resolution = _resolution or execution_targets.resolve_execution_target(execution_target)
     headers = _collect_v4a_header_paths(patch)
     if isinstance(headers, str):
         return patch  # The caller's precheck reports the malformed header.
@@ -204,7 +208,7 @@ def _backend_v4a_patch(patch: str, task_id="default", execution_target=None, *,
     return _rewrite_v4a_patch_paths_for_target(patch, path_to_resolved)
 
 
-def _is_blocked_device(filepath: str, base_dir: str | Path | None = None) -> bool:
+def _is_blocked_device(filepath: str, base_dir: str | PurePath | None = None) -> bool:
     """True if the path (literal, any symlink hop, or final realpath) is a blocked device.
 
     Literal first so /dev/stdin is caught before resolving to a terminal path;
@@ -293,18 +297,24 @@ _file_ops_lock = threading.Lock()
 _file_ops_cache: dict = {}
 
 
+def _terminal_owner():
+    """Resolve the terminal only for execution, not when loading file schemas.
+
+    Terminal registration imports the approval gate, which reads profile state. Doing
+    that on an ordinary file-module import can initialize a different profile's home.
+    """
+    return import_module("tools.terminal_tool")
+
+
 def _target_config(resolution):
-    from tools.terminal_tool import _get_env_config
-    return _get_env_config(dict(resolution.config)) if resolution.named else _get_env_config()
+    return _terminal_owner()._get_env_config(dict(resolution.config)) if resolution.named else _terminal_owner()._get_env_config()
 
 
 def _authoritative_workspace_root(task_id="default", execution_target=None, *, _resolution=None):
-    from tools.execution_targets import resolve_execution_target
-    from tools.terminal_tool import get_session_cwd
-    resolution = _resolution or resolve_execution_target(execution_target)
+    resolution = _resolution or execution_targets.resolve_execution_target(execution_target)
     if not resolution.named:
         return _legacy_workspace_root(task_id)
-    recorded = get_session_cwd(task_id, target=resolution.target, _resolution=resolution)
+    recorded = _terminal_owner().get_session_cwd(_terminal_owner().session_cwd_key(task_id), target=resolution.target, _resolution=resolution)
     if recorded:
         return recorded
     config = _target_config(resolution)
@@ -312,8 +322,7 @@ def _authoritative_workspace_root(task_id="default", execution_target=None, *, _
 
 
 def _resolve_path_for_task(filepath, task_id="default", execution_target=None, *, _resolution=None):
-    from tools.execution_targets import resolve_execution_target
-    resolution = _resolution or resolve_execution_target(execution_target)
+    resolution = _resolution or execution_targets.resolve_execution_target(execution_target)
     if not resolution.named:
         return _legacy_resolve_path(filepath, task_id)
     root = _authoritative_workspace_root(task_id, resolution.target, _resolution=resolution)
@@ -323,15 +332,13 @@ def _resolve_path_for_task(filepath, task_id="default", execution_target=None, *
         return PurePosixPath(posixpath.normpath(
             filepath if posixpath.isabs(filepath) else posixpath.join(root or "~", filepath)
         ))
-    from tools.file_tools_paths import _anchor, _host_text
     container = resolution.backend != "local"
-    return _anchor(_host_text(filepath, container),
+    return workspace_paths._anchor(workspace_paths._host_text(filepath, container),
                    lambda: root or os.getcwd(), container)
 
 
 def _resolve_base_dir(task_id="default", *, execution_target=None, _resolution=None):
-    from tools.execution_targets import resolve_execution_target
-    resolution = _resolution or resolve_execution_target(execution_target)
+    resolution = _resolution or execution_targets.resolve_execution_target(execution_target)
     if not resolution.named:
         return _legacy_base_dir(task_id)
     return _resolve_path_for_task(".", task_id, resolution.target, _resolution=resolution)
@@ -339,8 +346,7 @@ def _resolve_base_dir(task_id="default", *, execution_target=None, _resolution=N
 
 def _file_state_namespace(task_id="default", execution_target=None, *, _resolution=None):
     """Share local/physical SSH aliases; isolate unrelated remote filesystems."""
-    from tools.execution_targets import resolve_execution_target
-    resolution = _resolution or resolve_execution_target(execution_target)
+    resolution = _resolution or execution_targets.resolve_execution_target(execution_target)
     runtime = f"runtime-{resolution.security_scope}:" if resolution.provider is not None else ""
     profile = f"profile-{resolution.profile_scope}:" if resolution.profile_scope else ""
     if resolution.backend == "local":
@@ -354,8 +360,7 @@ def _file_state_namespace(task_id="default", execution_target=None, *, _resoluti
                                "port": int(cfg.get("ssh_port") or 22)}, sort_keys=True)
         return f"{profile}{runtime}ssh:{hashlib.sha256(physical.encode()).hexdigest()[:20]}"
     if resolution.backend == "docker" and resolution.config.get("container_persistent", True):
-        from tools.terminal_tool import _resolve_container_task_id
-        owner = resolution.storage_task_id(_resolve_container_task_id(task_id, config=_target_config(resolution)))
+        owner = resolution.storage_task_id(_terminal_owner()._resolve_container_task_id(task_id, config=_target_config(resolution)))
         return f"{profile}{runtime}docker-storage:{owner}"
     return f"{profile}{runtime}{resolution.backend}:{resolution.security_scope}"
 
@@ -365,13 +370,11 @@ def _legacy_flow(resolution) -> bool:
     sandbox, whose paths those helpers already send as written and never stat on this host."""
     if resolution is None or resolution.backend == "local":
         return True
-    from tools.environments.sandbox_scope import hosted_scope
-    return not resolution.named and hosted_scope() is not None
+    return not resolution.named and sandbox_scope.hosted_scope() is not None
 
 
 def _backend_operation_path(original, resolved, task_id="default", execution_target=None, *, _resolution=None):
-    from tools.execution_targets import resolve_execution_target
-    resolution = _resolution or resolve_execution_target(execution_target)
+    resolution = _resolution or execution_targets.resolve_execution_target(execution_target)
     if resolution.backend != "ssh":
         return str(resolved)
     if original.startswith("~") or posixpath.isabs(original):
@@ -393,22 +396,22 @@ def _file_ops_for_resolution(task_id, resolution):
     return file_ops
 
 
-def _create_terminal_env_for_file_ops(raw_task_id: str, task_id: str,
+def _create_terminal_env_for_file_ops(raw_task_id: str, task_id: Hashable,
                                       resolution=None, backend_task_id=None):
     """Build the terminal environment for *task_id* via the shared ``_create_configured_env``,
     so a file tool that runs before any terminal command still gets the configured backend."""
     from terminal_backends.config import _is_container_backend, coerce_ssh_remote_cwd
     from tools.terminal_tool import (
         _create_configured_env, _get_env_config, _is_mounted_host_cwd, _is_unusable_container_cwd,
-        _resolve_task_host_cwd, _select_image, resolve_task_overrides, tool_session_cwd)
+        _resolve_task_host_cwd, _select_image, resolve_task_overrides, tool_session_cwd, get_session_cwd, session_cwd_key)
 
     config = _target_config(resolution) if resolution is not None else _get_env_config()
-    env_type = config["env_type"]
     overrides = resolve_task_overrides(raw_task_id, config=config)
+    env_type = task_env_type(config, overrides)
     try:
-        recorded_cwd = (get_session_cwd(raw_task_id, _resolution=resolution)
+        recorded_cwd = (get_session_cwd(session_cwd_key(raw_task_id), _resolution=resolution)
                         if resolution is not None and resolution.named
-                        else get_session_cwd(raw_task_id))
+                        else tool_session_cwd(raw_task_id))
     except Exception:
         recorded_cwd = None
     cwd = (recorded_cwd or config["cwd"] if resolution is not None and resolution.named
@@ -432,18 +435,16 @@ def _create_terminal_env_for_file_ops(raw_task_id: str, task_id: str,
                 "(won't exist in sandbox). Using %r instead.",
                 cwd, env_type, fallback)
         cwd = fallback
-    logger.info("Creating new %s environment for task %s...", env_type, task_id[:8])
+    logger.info("Creating new %s environment for task %s...", env_type, str(task_id)[:8])
     constructor_kwargs = {}
     if resolution is not None and resolution.named:
-        from tools.terminal_tool import _resolve_container_task_id
-        from tools.terminal_tool_target_lifecycle import _build_environment_constructor_configs
-        container_config, ssh_config, local_config = _build_environment_constructor_configs(
-            config, resolution, _resolve_container_task_id(raw_task_id, config=config))
+        container_config, ssh_config, local_config = _terminal_owner()._build_environment_constructor_configs(
+            config, resolution, _terminal_owner()._resolve_container_task_id(raw_task_id, config=config))
         constructor_kwargs = dict(container_config=container_config, ssh_config=ssh_config,
                                   local_config=local_config)
     terminal_env = _create_configured_env(
         config, env_type, image=_select_image(env_type, overrides, config), cwd=cwd,
-        timeout=config["timeout"], task_id=backend_task_id or task_id,
+        timeout=config["timeout"], task_id=backend_task_id or str(task_id),
         resolution=resolution,
         host_cwd=host_cwd,
         **constructor_kwargs,
@@ -451,8 +452,7 @@ def _create_terminal_env_for_file_ops(raw_task_id: str, task_id: str,
                             and not config.get("container_persistent", True)),
     )
     if resolution is not None and resolution.named:
-        from tools.terminal_tool import _record_environment_target
-        _record_environment_target(terminal_env, resolution)
+        _terminal_owner()._record_environment_target(terminal_env, resolution)
     return env_type, terminal_env
 
 
@@ -472,32 +472,30 @@ def _get_file_ops(task_id: str = "default", target: str | None = None, *,
         _creation_locks, _creation_locks_lock, _resolve_container_task_id,
         _environment_matches_target, _get_env_config,
         get_session_cwd, record_session_cwd)
-    from tools.execution_targets import (resolve_execution_target,
-        resolve_live_execution_target, execution_target_config_is_frozen)
 
     raw_task_id = task_id or "default"
-    resolution = _resolution or resolve_execution_target(target)
+    resolution = _resolution or _terminal_owner().task_execution_target(raw_task_id, target)
     config = (
         _get_env_config(dict(resolution.config))
         if resolution.named else _get_env_config()
     )
     base_task_id = _resolve_container_task_id(raw_task_id, config=config)
-    task_id = resolution.environment_key(base_task_id)  # type: ignore[assignment]
+    env_key = resolution.environment_key(base_task_id)
     backend_task_id = resolution.backend_task_id(base_task_id)
 
     # Fast path: cached AND built on the environment still registered for the key. The cleanup
     # thread may have killed it, and an eviction (degraded backend, sandbox image switch) drops it
     # without touching this cache, so a fresh env under the same key must not inherit the dead one.
     with _file_ops_lock:
-        cached = _file_ops_cache.get(task_id)
+        cached = _file_ops_cache.get(env_key)
     if cached is not None:
         with _env_lock:
-            active_env = _active_environments.get(task_id)
+            active_env = _active_environments.get(env_key)
             if (
                 _environment_matches_target(active_env, resolution)
                 and getattr(cached, "env", None) is active_env
             ):
-                _last_activity[task_id] = time.time()
+                _last_activity[env_key] = time.time()
                 return cached
             # Env was cleaned up: rescue its cwd into the session record FILL-ONLY
             # (``cached.cwd`` is the SHARED env's cwd, not this session's own).
@@ -515,47 +513,46 @@ def _get_file_ops(task_id: str = "default", target: str | None = None, *,
                 except Exception:
                     pass
             with _file_ops_lock:
-                _file_ops_cache.pop(task_id, None)
+                _file_ops_cache.pop(env_key, None)
 
     with _creation_locks_lock:
-        task_lock = _creation_locks.setdefault(task_id, threading.Lock())
+        task_lock = _creation_locks.setdefault(env_key, threading.Lock())
 
     with task_lock:
         # Double-check: another thread may have created it while we waited.
         with _env_lock:
-            terminal_env = admit_env(_active_environments.get(task_id))
+            terminal_env = admit_env(_active_environments.get(env_key))
             if terminal_env is not None and _environment_matches_target(terminal_env, resolution):
-                _last_activity[task_id] = time.time()
+                _last_activity[env_key] = time.time()
             else:
                 terminal_env = None
-                old_env = _active_environments.get(task_id)
+                old_env = _active_environments.get(env_key)
         if terminal_env is None:
             if old_env is not None and resolution.named:
-                from tools.terminal_tool_target_lifecycle import _prepare_environment_replacement
-                _prepare_environment_replacement(old_env, task_id, target_name=resolution.target)
+                _terminal_owner()._prepare_environment_replacement(old_env, env_key, target_name=resolution.target)
             env_type, terminal_env = _create_terminal_env_for_file_ops(
-                raw_task_id, task_id, resolution, backend_task_id)
+                raw_task_id, env_key, resolution, backend_task_id)
             with _env_lock:
-                if resolution.named and not execution_target_config_is_frozen():
-                    live = resolve_live_execution_target(resolution.target)
+                if resolution.named and not execution_targets.execution_target_config_is_frozen():
+                    live = execution_targets.resolve_live_execution_target(resolution.target)
                     if live.security_scope != resolution.security_scope:
-                        from tools.terminal_tool_lifecycle import _cleanup_env
-                        _cleanup_env(terminal_env, force_remove=True)
+                        _terminal_owner()._cleanup_environment_resource(terminal_env, force_remove=True,
+                            preserve_storage=_terminal_owner()._environment_has_stable_storage(terminal_env))
                         raise RuntimeError(
                             f"Execution target {resolution.target!r} changed while its environment "
                             "was being created.")
-                _active_environments[task_id] = terminal_env
-                _last_activity[task_id] = time.time()
+                _active_environments[env_key] = terminal_env
+                _last_activity[env_key] = time.time()
             _start_cleanup_thread()
-            logger.info("%s environment ready for task %s", env_type, task_id)
+            logger.info("%s environment ready for task %s", env_type, env_key)
 
     file_ops = ShellFileOperations(terminal_env)
     with _file_ops_lock:
-        _file_ops_cache[task_id] = file_ops
+        _file_ops_cache[env_key] = file_ops
     return file_ops
 
 
-def clear_file_ops_cache(task_id: str | None = None):
+def clear_file_ops_cache(task_id: Hashable | None = None):
     """Clear file-operation state for a finished task, or all tasks."""
     with _file_ops_lock:
         if task_id:
@@ -606,7 +603,7 @@ def _special_file_kind(path) -> str | None:
 
 
 def _read_extracted_document(path: str, _resolved, offset: int, limit: int, task_id: str,
-                             *, file_ops=None, operation_path=None, resolution=None) -> str | None:
+                             tail: int | None = None, *, file_ops=None, operation_path=None, resolution=None) -> str | None:
     """Render an extractable document (.docx/.xlsx/.pdf/...) as paginated text.
 
     Returns the JSON result, a tool_error for an actionable extraction failure
@@ -629,8 +626,18 @@ def _read_extracted_document(path: str, _resolved, offset: int, limit: int, task
     if not (archived or is_extractable_document(str(_resolved))):
         return None
     file_ops = file_ops or _get_file_ops(task_id)
+    if archived and (sync_manager := getattr(getattr(file_ops, "env", None), "_sync_manager", None)) is not None:
+        # A file-synced sandbox gets new cache files on its next (rate-limited) sync; an archive written since
+        # must be there before this read, or the model is told it expired.
+        try:
+            sync_manager.sync(force=True)
+        except Exception:  # health: allow BLE001 -- a failed push leaves the read to report what the sandbox has
+            logger.debug("Archive sync before read failed for %s", path, exc_info=True)
+    # The sandbox resolves its own ``~`` and cwd: _resolved expanded them with the host's, so a sandbox
+    # gets the path as the model gave it, like the ordinary read in read_file_tool.
+    byte_path = operation_path or (str(_resolved) if _file_ops_uses_host_paths(file_ops) else path)
     try:
-        binary = file_ops.read_file_bytes(operation_path or str(_resolved), max_bytes=MAX_DOCUMENT_BYTES)
+        binary = file_ops.read_file_bytes(byte_path, max_bytes=MAX_DOCUMENT_BYTES)
         if binary.error or binary.base64_content is None:
             raise ExtractionError(binary.error or "Document bytes unavailable")
         document_bytes = base64.b64decode(binary.base64_content, validate=True)
@@ -693,11 +700,12 @@ def _read_extracted_document(path: str, _resolved, offset: int, limit: int, task
         # The whole document was shown, so a text-authorable format (.ipynb)
         # may later be overwritten by write_file; the binary-container guard
         # keeps refusing .docx/.xlsx/.pdf regardless of this baseline.
-        if _legacy_flow(resolution):
+        if _file_ops_uses_host_paths(file_ops):
             state_key = resolution.file_coordination_key(task_id) if resolution else task_id
             namespace = (_file_state_namespace(task_id, resolution.target if resolution.named else None,
                                                  _resolution=resolution) if resolution else None)
-            _mark_full_write_baseline(str(_resolved), state_key)
+            if not is_sqlite_database(str(_resolved)):
+                _mark_full_write_baseline(str(_resolved), state_key)
             _update_read_timestamp(str(_resolved), task_id)
             file_state.record_read(state_key, str(_resolved), namespace=namespace)
     if resolution is not None:
@@ -747,7 +755,7 @@ def _backend_file_version(file_ops, path: str) -> tuple[int, bytes] | None:
             return None
         raw = base64.b64decode(reply.base64_content, validate=True)
         return len(raw), hashlib.sha256(raw).digest()
-    except (AttributeError, TypeError, OSError, ValueError, base64.binascii.Error):
+    except (AttributeError, TypeError, OSError, ValueError, binascii.Error):
         return None
 
 def _record_successful_read(task_data: dict, task_id: str, path: str, resolved_str: str,
@@ -769,7 +777,7 @@ def _record_successful_read(task_data: dict, task_id: str, path: str, resolved_s
     skill_view so a follow-up skill_manage(patch) is accepted).
     """
     version = ((snapshot or _file_version(resolved_str)) if host_mtime_tracking
-               else _backend_file_version(file_ops, operation_path)) if version_before is not None else None
+               else _backend_file_version(file_ops, operation_path or resolved_str)) if version_before is not None else None
     stable = (version is not None and version[:-1] == version_before == _file_metadata(resolved_str)
               if host_mtime_tracking else version is not None and version == version_before)
     complete = False
@@ -808,7 +816,7 @@ def _record_successful_read(task_data: dict, task_id: str, path: str, resolved_s
 
     try:
         file_state.record_read(state_task_id or task_id, resolved_str, partial=not complete,
-                               namespace=namespace, stat_path=host_mtime_tracking)
+                               namespace=namespace, stat_path=host_mtime_tracking or sandbox_scope.hosted_scope() is not None)
     except Exception:
         logger.debug("file_state.record_read failed", exc_info=True)
 
@@ -835,10 +843,32 @@ def _read_device_base(path: str, task_id: str, execution_target=None,
         return (None if Path(path).expanduser().is_absolute() else _resolve_base_dir(
             task_id, execution_target=execution_target, _resolution=resolution)), False
     except ValueError:
-        from tools.environments.sandbox_scope import hosted_scope
+        from terminal_backends.hosted_scope import hosted_scope
         if hosted_scope() is None:
             raise
         return None, True
+
+
+def _denied_or_directory_listing(resolved, file_ops, resolution) -> str | None:
+    """The denylist refusal for a read, else a host directory's listing (``ls -la``), else None.
+    The denylist runs first so a protected directory is never listed."""
+    block_error = get_read_block_error(str(resolved))
+    if block_error:
+        return tool_error(block_error)
+    if _file_ops_uses_host_paths(file_ops) and os.path.isdir(resolved):
+        cell = is_programmatic_read()  # a cell gets every entry; the model's table keeps to the read budget
+        listing = directory_listing(str(resolved), structured=cell, max_chars=None if cell else _get_max_read_chars())
+        listing.update(resolution.metadata(cwd=str(resolved)))
+        return json.dumps(listing, ensure_ascii=False)
+    return None
+
+
+def _uses_local_files(resolution, file_ops):
+    return resolution.backend == "local" and _file_ops_uses_host_paths(file_ops)
+
+
+def _read_operation_path(path, operation_path, resolution, host_paths):
+    return operation_path if resolution.named or host_paths else path
 
 
 def read_file_tool(path: str, offset: int = 1, limit: int = DEFAULT_READ_LIMIT,
@@ -855,16 +885,15 @@ def read_file_tool(path: str, offset: int = 1, limit: int = DEFAULT_READ_LIMIT,
     if nt_err:
         return tool_error(nt_err)
     try:
-        from tools.execution_targets import resolve_execution_target
         resolution, pinned_file_ops = _read_target_context(
             task_id, execution_target, runtime_scope,
         )
         selected_target = resolution.target if resolution.named else None
-        host_mtime_tracking = _legacy_flow(resolution)
         state_task_id = resolution.file_coordination_key(task_id)
         state_namespace = _file_state_namespace(
             task_id, selected_target, _resolution=resolution,
         )
+        raw_offset = offset
         offset, limit = normalize_read_pagination(offset, limit)
         tail, limit = tail_request(raw_offset, limit)
 
@@ -893,13 +922,13 @@ def read_file_tool(path: str, offset: int = 1, limit: int = DEFAULT_READ_LIMIT,
 
         operation_path = _backend_operation_path(
             path, _resolved, task_id, selected_target, _resolution=resolution)
-        # Apply the denylist before document extraction as well as plain-text
-        # reads: an extractable extension is not a credential-read exemption.
-        block_error = get_read_block_error(str(_resolved))
-        if block_error:
-            return tool_error(block_error)
+        host_mtime_tracking = _uses_local_files(resolution, file_ops)
+        operation_path = _read_operation_path(path, operation_path, resolution, host_mtime_tracking)
+        refused_or_listed = _denied_or_directory_listing(_resolved, file_ops, resolution)
+        if refused_or_listed is not None:
+            return refused_or_listed
         extracted = _read_extracted_document(
-            path, _resolved, offset, limit, task_id, file_ops=file_ops,
+            path, _resolved, offset, limit, task_id, tail=tail, file_ops=file_ops,
             operation_path=operation_path, resolution=resolution)
         if extracted is not None:
             return extracted
@@ -917,9 +946,7 @@ def read_file_tool(path: str, offset: int = 1, limit: int = DEFAULT_READ_LIMIT,
             check_host_filesystem=host_mtime_tracking)
         if cached_not_found is not None:
             return cached_not_found
-        file_ops = _get_file_ops(task_id)
-        read_path = resolved_str if _file_ops_uses_host_paths(file_ops) else path
-        offset = tail_offset(file_ops, read_path, tail, offset)
+        offset = tail_offset(file_ops, operation_path, tail, offset)
 
         # Dedup: identical (path, offset, limit) on an unchanged file returns a
         # lightweight stub instead of re-sending the content.
@@ -939,7 +966,9 @@ def read_file_tool(path: str, offset: int = 1, limit: int = DEFAULT_READ_LIMIT,
                 task_id, selected_target, _resolution=resolution)))
             return json.dumps(stub, ensure_ascii=False)
 
-        result = file_ops.read_file(operation_path, offset, limit)
+        offset, result = settle_tail(file_ops, operation_path, tail, offset, limit,
+                                     file_ops.read_file(operation_path, offset, limit))
+        dedup_key = (resolved_str, offset, limit)
         result_dict = result.to_dict()
         result_dict.setdefault("resolved_path", operation_path)
         result_dict.update(resolution.metadata(cwd=_authoritative_workspace_root(
@@ -1094,7 +1123,8 @@ def _note_edited(task_id: str, paths: list[str], path_to_resolved: dict,
                  session_id: str | None, resolution=None, namespace=None) -> None:
     """Post-success bookkeeping: verification-stale marker, then per path refresh
     the read stamp (no false staleness on the next edit) and record the write."""
-    _mark_verification_stale(task_id, [path_to_resolved.get(p) or p for p in paths], session_id=session_id)
+    if _legacy_flow(resolution):
+        _mark_verification_stale(task_id, [path_to_resolved.get(p) or p for p in paths], session_id=session_id)
     for p in paths:
         if _legacy_flow(resolution):
             _update_read_timestamp(p, task_id)
@@ -1165,16 +1195,12 @@ def write_file_tool(path: str, content: str, task_id: str = "default",
     if nt_err:
         return tool_error(nt_err)
     try:
-        from tools.execution_targets import resolve_execution_target
-        resolution = resolve_execution_target(execution_target)
+        resolution = execution_targets.resolve_execution_target(execution_target)
         selected_target = resolution.target if resolution.named else None
         namespace = _file_state_namespace(task_id, selected_target, _resolution=resolution)
         state_task_id = resolution.file_coordination_key(task_id)
     except (ValueError, OSError) as exc:
         return tool_error(str(exc))
-    nt_err = get_nt_namespace_error(path, verb="Write")
-    if nt_err:
-        return tool_error(nt_err)
     guarded_path = (_resolve_or_none(path, task_id, resolution) or path) if resolution.named else path
     # Preserve the base's binary-document-before-mirror order on writes.
     err = (_check_sensitive_path(guarded_path, task_id)
@@ -1279,18 +1305,22 @@ def patch_tool(mode: str | None = None, path: str | None = None, old_string: str
                task_id: str = "default", cross_profile: bool = False,
                session_id: str | None = None,
                execution_target: str | None = None) -> str:
-    """Patch a file using replace mode or V4A patch format.
+    """Patch files with a find-and-replace or a V4A patch, told apart by the arguments
+    (``patch_shape``).
 
     ``mode`` and ``cross_profile`` are unadvertised: ``mode`` only breaks a tie when a call
     carries both shapes, and ``cross_profile`` has ``write_file``'s semantics (mirror-guard
     bypass only).
     """
+    shape = patch_shape({"mode": mode, "path": path, "old_string": old_string, "patch": patch})
+    if shape is None:
+        return tool_error(PATCH_SHAPE_ERROR)
+    mode = shape.value
     early_error = _raw_patch_path_error(mode, path, patch)
     if early_error:
         return early_error
     try:
-        from tools.execution_targets import resolve_execution_target
-        resolution = resolve_execution_target(execution_target)
+        resolution = execution_targets.resolve_execution_target(execution_target)
         selected_target = resolution.target if resolution.named else None
         namespace = _file_state_namespace(task_id, selected_target, _resolution=resolution)
         state_task_id = resolution.file_coordination_key(task_id)
@@ -1308,7 +1338,7 @@ def patch_tool(mode: str | None = None, path: str | None = None, old_string: str
         # Lock paths in sorted, deduplicated order so concurrent callers with
         # overlapping multi-file patches can't deadlock (every caller locks in
         # the same order). An unresolvable path is simply not locked.
-        _path_to_resolved: dict[str, str] = {
+        _path_to_resolved: dict[str, Optional[str]] = {
             _p: _resolve_or_none(_p, task_id, resolution) for _p in _paths_to_check}
         _path_to_entry = {_p: _resolve_or_none(_p, task_id, resolution, entry=True) for _p in _entry_paths}
         with ExitStack() as _locks:
@@ -1329,9 +1359,9 @@ def patch_tool(mode: str | None = None, path: str | None = None, old_string: str
                 _replace_target = _backend_operation_path(path, _path_to_resolved.get(path) or path,
                     task_id, selected_target, _resolution=resolution)
                 result = file_ops.patch_replace(_replace_target, old_string, new_string, replace_all)
-            elif mode == "patch":
-                if not patch:
-                    return tool_error("patch content required")
+            else:
+                if patch is None:
+                    return tool_error(PATCH_SHAPE_ERROR)
                 # Rewrite headers to precisely the paths locked/guarded above.
                 backend_paths = {_p: _backend_operation_path(_p, _r or _p, task_id,
                     selected_target, _resolution=resolution) for _p, _r in _path_to_resolved.items()}
@@ -1339,8 +1369,6 @@ def patch_tool(mode: str | None = None, path: str | None = None, old_string: str
                     patch, backend_paths, _path_to_entry, file_ops, task_id) if _legacy_flow(resolution)
                     else _backend_v4a_patch(patch, task_id, selected_target,
                                             _resolution=resolution, path_to_resolved=backend_paths))
-            else:
-                return tool_error(f"Unknown mode: {mode}")
 
             result_dict = result.to_dict()
             if stale_warnings:
@@ -1364,7 +1392,7 @@ def patch_tool(mode: str | None = None, path: str | None = None, old_string: str
         # patch_replace already attached a richer "Did you mean?" snippet.
         if result_dict.get("error") and "Could not find" in str(result_dict["error"]):
             failure_count = 0
-            if mode == "replace" and path:
+            if shape is PatchShape.REPLACE and path:
                 failure_count = _record_patch_failure(state_task_id, _path_to_resolved.get(path) or path)
             if failure_count >= 3:
                 result_dict["_hint"] = (
@@ -1396,9 +1424,8 @@ def search_tool(pattern: str, target: str = "content", path: str = ".",
     if nt_err:
         return tool_error(nt_err)
     try:
-        from tools.execution_targets import resolve_execution_target
 
-        resolution = resolve_execution_target(execution_target)
+        resolution = execution_targets.resolve_execution_target(execution_target)
         selected_target = resolution.target if resolution.named else None
         state_task_id = resolution.file_coordination_key(task_id)
         offset, limit = normalize_search_pagination(offset, limit)
@@ -1449,8 +1476,9 @@ def search_tool(pattern: str, target: str = "content", path: str = ".",
 
         operation_path = (_backend_operation_path(
             path, resolved_search_path, task_id, selected_target, _resolution=resolution)
-            if resolution.named or resolution.backend != "ssh" else path)
-        result = _file_ops_for_resolution(task_id, resolution).search(
+            if resolution.named else path)
+        file_ops = _file_ops_for_resolution(task_id, resolution)
+        result = file_ops.search(
             pattern=pattern, path=operation_path, target=target, file_glob=file_glob,
             limit=limit, offset=offset, output_mode=output_mode, context=context, order=order)
         omitted = _filter_read_blocked_search_results(result, task_id, resolution)
@@ -1459,6 +1487,9 @@ def search_tool(pattern: str, target: str = "content", path: str = ".",
                 m.content = redact_sensitive_text(
                     m.content, file_read=True,
                     secret_file=_is_secret_file_arg(_resolved_match_path(m.path, task_id, resolution)))
+        # The path-grouped text block saves the model tokens; a cell also gets the match dicts, always
+        # present for a content search (an empty list when nothing matched) so code can iterate them,
+        # beside the grouped keys existing cells already read.
         result_dict = result.to_dict(densify=True)
         if is_programmatic_read() and not result_dict.get("error"):
             if target == "files":
@@ -1489,6 +1520,10 @@ def search_tool(pattern: str, target: str = "content", path: str = ".",
                 f"Results truncated. Use offset={offset + limit} to see more, "
                 "or narrow with a more specific pattern or file_glob."
             )
+        elif target == "content" and offset == 0 and not is_programmatic_read():
+            _note_search_complete(file_ops, result, result_dict,
+                                  pattern=pattern, path=operation_path, file_glob=file_glob, output_mode=output_mode,
+                                  task_id=task_id)
         result_dict.update(resolution.metadata(cwd=_authoritative_workspace_root(
             task_id, selected_target, _resolution=resolution)))
         return json.dumps(result_dict, ensure_ascii=False)
@@ -1558,9 +1593,9 @@ READ_FILE_SCHEMA = {
     "parameters": {
         "type": "object",
         "properties": {
-            "path": {"type": "string", "description": "Path to the file to read (absolute, relative, or ~/path)"},
-            "offset": {"type": "integer", "description": "Line number to start reading from (1-indexed, default: 1)", "default": 1, "minimum": 1},
-            "limit": {"type": "integer", "description": "Maximum number of lines to read (default: 2000, max: 2000). Reads are additionally capped at a ~100K-character budget with a next_offset continuation.", "default": DEFAULT_READ_LIMIT, "maximum": 2000},
+            "path": {"type": "string", "description": "File to read, or a directory to list with each entry's type and size (absolute, relative, or ~/path)"},
+            "offset": {"type": "integer", "description": "Line number to start reading from (1-indexed); negative reads the last N lines", "default": 1},
+            "limit": {"type": "integer", "description": "Maximum number of lines to read. Reads are additionally capped at a ~100K-character budget with a next_offset continuation.", "default": DEFAULT_READ_LIMIT, "maximum": 2000},
             "execution_target": {"type": "string", "description": "Optional named execution target; uses terminal.default_target when omitted."},
             "runtime_scope": {"type": "string", "description": "Immutable producing-runtime scope from a saved-output hint; pass only when supplied."},
         },
@@ -1701,9 +1736,8 @@ SEARCH_FILES_SCHEMA = {
 
 def _handle_read_file(args, **kw):
     try:
-        from tools.execution_targets import validate_execution_target_args
 
-        validate_execution_target_args("read_file", args)
+        execution_targets.validate_execution_target_args("read_file", args)
     except (ValueError, OSError) as exc:
         return tool_error(str(exc))
     tid = kw.get("task_id") or "default"
@@ -1715,9 +1749,8 @@ def _handle_read_file(args, **kw):
 
 def _handle_write_file(args, **kw):
     try:
-        from tools.execution_targets import validate_execution_target_args
 
-        validate_execution_target_args("write_file", args)
+        execution_targets.validate_execution_target_args("write_file", args)
     except (ValueError, OSError) as exc:
         return tool_error(str(exc))
     tid = kw.get("task_id") or "default"
@@ -1761,9 +1794,8 @@ def _handle_patch(args, **kw):
     from hermes_cli.observability.shared_metrics_harness import record_file_edit
 
     try:
-        from tools.execution_targets import validate_execution_target_args
 
-        validate_execution_target_args("patch", args)
+        execution_targets.validate_execution_target_args("patch", args)
     except (ValueError, OSError) as exc:
         return tool_error(str(exc))
     tid = kw.get("task_id") or "default"
@@ -1780,8 +1812,7 @@ def _handle_patch(args, **kw):
 
 def _handle_search_files(args, **kw):
     try:
-        from tools.execution_targets import validate_execution_target_args
-        validate_execution_target_args("search_files", args)
+        execution_targets.validate_execution_target_args("search_files", args)
     except (ValueError, OSError) as exc:
         return tool_error(str(exc))
     tid = kw.get("task_id") or "default"
@@ -1836,23 +1867,21 @@ registry.register(name="search_files", toolset="file", schema=SEARCH_FILES_SCHEM
 
 def _read_target_context(task_id, execution_target, runtime_scope):
     """Resolve the producing environment without falling back to a changed alias."""
-    from tools.execution_targets import ExecutionTargetError, resolve_execution_target
-    from tools.terminal_tool import get_environment_for_target_scope
 
     if not runtime_scope:
-        return resolve_execution_target(execution_target), None
+        return execution_targets.resolve_execution_target(execution_target), None
     selected_name = str(execution_target or "")
     if not selected_name:
-        raise ExecutionTargetError(
+        raise execution_targets.ExecutionTargetError(
             "read_file runtime_scope requires execution_target from the saved-output hint.")
-    pinned_env = get_environment_for_target_scope(task_id, selected_name, runtime_scope)
+    pinned_env = _terminal_owner().get_environment_for_target_scope(task_id, selected_name, runtime_scope)
     if pinned_env is None:
-        raise ExecutionTargetError(
+        raise execution_targets.ExecutionTargetError(
             "The producing execution environment for this saved output "
             "is no longer available. Re-run the originating tool.")
     resolution = getattr(pinned_env, "_hermes_target_resolution", None)
     if resolution is None:
-        raise ExecutionTargetError(
+        raise execution_targets.ExecutionTargetError(
             "The producing environment lacks immutable target metadata. "
             "Re-run the originating tool.")
     return resolution, ShellFileOperations(pinned_env, str(getattr(pinned_env, "cwd", ".")))

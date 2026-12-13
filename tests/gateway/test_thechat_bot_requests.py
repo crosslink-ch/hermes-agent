@@ -504,7 +504,7 @@ def test_settle_hooks_chain_instead_of_replacing_each_other():
 @pytest.mark.asyncio
 async def test_named_target_inbox_approval_is_scoped_to_that_target(monkeypatch):
     """Named execution targets: the card says which target, and Always allow covers only that one."""
-    from tools import approval_context
+    from approval import context as approval_context
 
     monkeypatch.setattr(approval_context, "_get_approval_mode", lambda: "manual")
     monkeypatch.setattr(wait_mod._ctx, "_get_approval_timeout", lambda: 30)

@@ -143,9 +143,12 @@ def _mirror_config_to_env(config, user, file_has_terminal_config):
     *user* the user + managed layer (presence-sensitive reads)."""
     from cli import _AUXILIARY_TASK_ENV, _CWD_PLACEHOLDERS, _TERMINAL_ENV_MAPPINGS
     from hermes_cli.config import effective_terminal_config
-    raw_terminal_config = defaults.get("terminal", {})
-    named_terminal_mode = bool(raw_terminal_config.get("targets")) if isinstance(raw_terminal_config, dict) else False
-    terminal_config = effective_terminal_config(raw_terminal_config)
+    terminal = config["terminal"]
+    user_terminal = user.get("terminal") if isinstance(user.get("terminal"), dict) else {}
+    if terminal.get("targets"):
+        terminal = effective_terminal_config(terminal)
+        user_terminal = effective_terminal_config(user_terminal)
+    terminal_config = {k: terminal[k] for k in (*_TERMINAL_DEFAULTS_BRIDGED, *user_terminal) if k in terminal}
 
     # "backend" (documented) and legacy "env_type" are both accepted; "backend" wins.
     terminal["env_type"] = terminal["backend"] = terminal_config["env_type"] = user_terminal.get(
@@ -153,11 +156,8 @@ def _mirror_config_to_env(config, user, file_has_terminal_config):
 
     # Local backend: cwd is always os.getcwd(). Non-local: a placeholder is popped so
     # terminal_tool uses its per-backend default; an explicit path is kept.
-    effective_backend = terminal_config.get("env_type", "local")
-    if effective_backend == "local":
-        terminal_config["cwd"] = os.getcwd()
-        if not named_terminal_mode:
-            defaults["terminal"]["cwd"] = terminal_config["cwd"]
+    if terminal_config["env_type"] == "local":
+        terminal["cwd"] = terminal_config["cwd"] = os.getcwd()
     elif terminal_config.get("cwd") in _CWD_PLACEHOLDERS:
         terminal_config.pop("cwd", None)
         terminal.pop("cwd", None)
@@ -221,38 +221,16 @@ def load_cli_config() -> dict[str, Any]:
     from hermes_cli.config_backend import user_config_ignored
     from hermes_cli.config_effective import load_user_config_effective
 
-    defaults = _cli_config_defaults()
-
-    # Only a file's terminal section may overwrite terminal env vars already set by .env.
-    _file_has_terminal_config = False
-
-    if os.environ.get("HERMES_IGNORE_USER_CONFIG") != "1" and config_exists(config_path):
-        try:
-            from hermes_cli.config import _normalize_root_model_keys
-
-            file_config = _normalize_root_model_keys(read_config_doc(config_path) or {})
-
-            _file_has_terminal_config = "terminal" in file_config
-            _merge_file_config(defaults, file_config)
-        except Exception as e:
-            logger.warning("Failed to load %s: %s", config_path, e)
-
-    # Expand ${ENV_VAR} references before bridging to env vars.
-    from hermes_cli.config import _expand_env_vars
-    defaults = _expand_env_vars(defaults)
-
-    # Administrator-pinned (managed scope) values overlay LAST; cli.py builds its config
-    # independently of hermes_cli.config, so this keeps parity with `hermes config`. Fail-open.
-    from hermes_cli import managed_scope
-
-    defaults = managed_scope.apply_managed_overlay(defaults)
-
+    config = load_config()
+    user = load_user_config_effective()
+    _apply_cli_defaults(config, user)
+    # Only a terminal section in a file this run reads may overwrite TERMINAL_* values already set
+    # (TERMINAL_CWD follows its own rule in _mirror_config_to_env).
     if os.environ.get("_HERMES_GATEWAY") != "1":
         from tools.execution_targets import set_execution_target_config_source
-        set_execution_target_config_source(defaults)
-    _mirror_config_to_env(defaults, _file_has_terminal_config)
-
-    return defaults
+        set_execution_target_config_source(config)
+    _mirror_config_to_env(config, user, not user_config_ignored() and "terminal" in read_raw_config_readonly())
+    return config
 
 
 def _init_logging_and_display_from_config() -> None:

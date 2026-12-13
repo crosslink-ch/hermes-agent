@@ -1,6 +1,7 @@
 """Background process record and synchronized output buffer."""
 from __future__ import annotations
 
+from agent.redaction.exact_stream import ExactValueStreamScrubber
 import subprocess
 import threading
 from dataclasses import dataclass, field
@@ -77,11 +78,15 @@ class ProcessSession:
     # cleanup retries the stop even after the session finished.
     _scope_stop_pending: bool = field(default=False, repr=False)
     _lock: threading.Lock = field(default_factory=threading.Lock)
+    # Readers cut ``output_buffer``; a cut through a registered secret leaves a fragment no exact scrub
+    # matches, so values are masked on the way in. Built in the spawning tool's profile, not the reader's.
+    _scrubber: ExactValueStreamScrubber = field(default_factory=ExactValueStreamScrubber, repr=False)
     _reader_thread: Optional[threading.Thread] = field(default=None, repr=False)
     _reader_finish_requested: threading.Event = field(default_factory=threading.Event, repr=False)
     _reader_selectable: bool = field(default=False, repr=False)
     _pty: Any = field(default=None, repr=False)  # ptyprocess handle (use_pty=True)
     _owned_pgid: Optional[int] = field(default=None, repr=False)  # see ProcessOwnershipMixin
+
     # Trailing fields keep existing positional constructors compatible.
     target: str = ""
     backend: str = ""
@@ -110,7 +115,8 @@ class ProcessSession:
             self._append_locked(text)
         return True
 
-    def _append_locked(self, text: str) -> None:
+    def _append_locked(self, text: str, *, final: bool = False) -> None:
+        text = self._scrubber.feed(text) + (self._scrubber.flush() if final else "")  # final: stream ended
         self.output_buffer += text
         self.total_output_chars += len(text)
         if len(self.output_buffer) > self.max_output_chars:
@@ -121,6 +127,10 @@ class ProcessSession:
         an env-close settlement, a reconcile) stands. Returns whether it recorded. Hold ``self._lock``."""
         if self.exited:
             return False
+        self._append_locked("", final=True)
         self.exited, self.exit_code, self.completion_reason = True, exit_code, reason
         self.termination_source = source or self.termination_source
         return True
+
+
+# Watcher routing fields, in event-dict key order (``watcher_<key>`` on the session).

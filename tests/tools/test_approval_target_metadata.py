@@ -1,7 +1,8 @@
 """Approval observers receive the same target identity as the user prompt."""
 
-from tools import approval, approval_context
-from tools.approval_gateway_wait import _ApprovalEntry, _await_gateway_decision
+from approval import gate as approval
+from approval import context as approval_context
+from approval.gateway_wait import _ApprovalEntry, _await_gateway_decision
 
 
 def test_gateway_approval_hooks_preserve_target_metadata(monkeypatch):

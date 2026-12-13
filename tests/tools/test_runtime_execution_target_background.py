@@ -13,7 +13,7 @@ from tools.execution_targets import (
 
 def test_background_handle_survives_target_drain_and_remove(monkeypatch, tmp_path):
     """Process handles retain their immutable producing runtime after teardown."""
-    from tools.process_registry import process_registry
+    from terminal_backends.process_registry import process_registry
     from tools.terminal_tool import terminal_tool
 
     home = tmp_path / "home"

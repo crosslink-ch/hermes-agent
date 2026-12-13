@@ -1909,17 +1909,6 @@ from hermes_cli.config_terminal import (
 
 
 
-
-
-
-
-
-
-
-
-
-
-
 def _load_config_cache_sig(config_path: Path, *, ignore_user: bool = False) -> tuple[Optional[tuple[Any, ...]], Optional[tuple[Any, ...]]]:
     """Return ``(user_sig, cache_sig)`` for ``_LOAD_CONFIG_CACHE`` (racy-clean guarded, see ``config_cache_version``).
     The managed config file's signature is folded in (zeros = none) so editing it invalidates

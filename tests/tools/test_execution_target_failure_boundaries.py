@@ -6,7 +6,8 @@ import pytest
 def test_profile_identity_failure_never_collapses_approval_scope(monkeypatch):
     from agent import secret_scope
     import hermes_constants
-    from tools import approval, execution_targets
+    from approval import gate as approval
+    from tools import execution_targets
 
     def unavailable_home():
         raise OSError("profile identity unavailable")
@@ -21,7 +22,7 @@ def test_profile_identity_failure_never_collapses_approval_scope(monkeypatch):
 
 def test_ssh_identity_failure_never_uses_process_profile(monkeypatch):
     from hermes_cli import profiles
-    from tools.environments import ssh
+    from terminal_backends import ssh
 
     def unavailable_profile():
         raise OSError("profile identity unavailable")
@@ -34,7 +35,8 @@ def test_ssh_identity_failure_never_uses_process_profile(monkeypatch):
 
 def test_failed_approval_redaction_logs_traceback_without_payload(monkeypatch, caplog):
     from agent import redact
-    from tools import approval, approval_smart
+    from approval import gate as approval
+    from approval import smart as approval_smart
 
     secret = "sensitive-test-payload-not-for-logs"
 

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from tools import execution_targets
 from copy import deepcopy
 from typing import Any, Mapping
 
@@ -89,23 +90,18 @@ def overlay_runtime_execution_targets(
     elif snapshot.legacy_activated:
         # Durable state is marker-only. Build the named default live from this
         # dispatch's static/profile authority while retaining shared policy.
-        from tools.execution_targets import (
-            ExecutionTargetError,
-            resolve_execution_target,
-            synthesize_legacy_default_target,
-        )
 
         try:
-            synthetic = synthesize_legacy_default_target(root)
+            synthetic = execution_targets.synthesize_legacy_default_target(root)
             if synthetic is None:
-                raise ExecutionTargetError("legacy terminal config is already named")
+                raise execution_targets.ExecutionTargetError("legacy terminal config is already named")
             targets = {"default": synthetic}
             terminal["default_target"] = "default"
             terminal["targets"] = targets
             candidate = deepcopy(root)
             candidate["terminal"] = terminal
-            resolve_execution_target("default", config=candidate)
-        except (ExecutionTargetError, ValueError):
+            execution_targets.resolve_execution_target("default", config=candidate)
+        except (execution_targets.ExecutionTargetError, ValueError):
             if raise_for_target is not None:
                 raise
             for record in snapshot.records:
@@ -157,12 +153,11 @@ def overlay_runtime_execution_targets(
 
     # Provider JSON is an external control-plane boundary. Validate through
     # the production resolver and isolate only the bad provider record.
-    from tools.execution_targets import ExecutionTargetError, resolve_execution_target
 
     for name, record in runtime_records.items():
         try:
-            resolve_execution_target(name, config=root)
-        except ExecutionTargetError:
+            execution_targets.resolve_execution_target(name, config=root)
+        except execution_targets.ExecutionTargetError:
             if name == raise_for_target:
                 raise
             targets.pop(name, None)

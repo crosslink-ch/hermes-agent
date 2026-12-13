@@ -16,9 +16,8 @@ Primary files:
 - `tools/toolsets.py`
 - `tools/terminal_tool.py`
 - `tools/terminal_tool_session.py` — profile/target-scoped cwd, overrides and child aliases
-- `tools/terminal_tool_lifecycle.py` — environment creation, lookup and cleanup
-- `tools/process_registry_session.py` — background-process records and synchronized output buffers
-- `tools/environments/*`
+- `terminal_backends/process_registry_session.py` — background-process records and synchronized output buffers
+- `terminal_backends/*`
 
 The terminal facade retains shared caches and the public entry points. Session and lifecycle
 siblings late-bind those caches and constructor seams rather than copying mutable state.

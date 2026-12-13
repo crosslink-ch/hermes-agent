@@ -887,7 +887,7 @@ def _probe_remote_backend(env_type: str, terminal_config=None, target_name="", r
     None in a hosted scope: the probe builds and tears down a throwaway environment, and a hosted agent's
     only environment is its own sandbox."""
     from hermes_constants import hermes_home_key
-    from tools.hosted_tool_policy import host_feature_enabled
+    from tools.context import host_feature_enabled
     if not host_feature_enabled("backend_probe"):
         return None
     cache_key = (hermes_home_key(), env_type, runtime_scope or _tenv_read("TERMINAL_CWD", ""))

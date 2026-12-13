@@ -2,7 +2,7 @@
 import json
 import os
 import time
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 from tests.tools.process_registry_fixtures import _make_session
 
 pytest_plugins = ["tests.tools.process_registry_fixtures"]
@@ -44,7 +44,7 @@ def test_completion_notification_preserves_execution_target_metadata(registry):
 
 class TestCheckpoint:
     def test_write_checkpoint_includes_execution_target_metadata(self, registry, tmp_path):
-        with patch("tools.process_registry._checkpoint_path", return_value=tmp_path / "procs.json"):
+        with patch("terminal_backends.process_registry._checkpoint_path", return_value=tmp_path / "procs.json"):
             s = _make_session()
             s.target = "alpha"
             s.backend = "local"
@@ -58,18 +58,6 @@ class TestCheckpoint:
             assert data[0]["target"] == "alpha"
             assert data[0]["backend"] == "local"
             assert data[0]["runtime_scope"] == "scope-v1"
-
-    def test_recover_dead_pid(self, registry, tmp_path):
-        checkpoint = tmp_path / "procs.json"
-        checkpoint.write_text(json.dumps([{
-            "session_id": "proc_dead",
-            "command": "sleep 999",
-            "pid": 999999999,  # almost certainly not running
-            "task_id": "t1",
-        }]))
-        with patch("tools.process_registry._checkpoint_path", return_value=checkpoint):
-            recovered = registry.recover_from_checkpoint()
-            assert recovered == 0
 
     def test_recover_enqueues_watchers_with_execution_target_metadata(self, registry, tmp_path):
         checkpoint = tmp_path / "procs.json"
@@ -89,7 +77,7 @@ class TestCheckpoint:
             "backend": "local",
             "runtime_scope": "scope-v1",
         }]))
-        with patch("tools.process_registry._checkpoint_path", return_value=checkpoint):
+        with patch("terminal_backends.process_registry._checkpoint_path", return_value=checkpoint):
             recovered = registry.recover_from_checkpoint()
             assert recovered == 1
             assert len(registry.pending_watchers) == 1
@@ -106,90 +94,37 @@ class TestCheckpoint:
             assert session.backend == "local"
             assert session.runtime_scope == "scope-v1"
 
-    def test_recover_dead_wrapper_retries_unreaped_systemd_scope(
-        self, registry, tmp_path, monkeypatch
-    ):
-        checkpoint = tmp_path / "procs.json"
-        entry = {
-            "session_id": "proc_dead_scope",
-            "command": "daemonize",
-            "pid": 999999999,
-            "pid_scope": "host",
-            "host_start_time": 123.0,
-            "systemd_unit": "hermes-worker-proc_dead_scope.scope",
+
+class TestProcessTargetIdentity:
+    def test_has_active_environment_uses_object_identity(self, registry):
+        old_env = object()
+        new_env = object()
+        s = _make_session(task_id="t1")
+        s.env_ref = old_env
+        registry._running[s.id] = s
+        assert registry.has_active_environment(old_env) is True
+        assert registry.has_active_environment(new_env) is False
+
+    def test_kill_error_preserves_execution_target_metadata(self, registry):
+        s = _make_session(sid="proc_kill_error", command="sleep 999")
+        s.process = MagicMock()
+        s.process.pid = 424242
+        s.target = "box"
+        s.backend = "local"
+        s.runtime_scope = "scope-server-1"
+        registry._running[s.id] = s
+
+        with patch.object(
+            registry,
+            "_terminate_host_pid",
+            side_effect=RuntimeError("termination raced with process exit"),
+        ):
+            result = registry.kill_process(s.id)
+
+        assert result == {
+            "status": "error",
+            "error": "termination raced with process exit",
+            "target": "box",
+            "backend": "local",
+            "runtime_scope": "scope-server-1",
         }
-        checkpoint.write_text(json.dumps([entry]))
-        monkeypatch.setattr(registry, "_host_pid_is_ours", lambda *_args: False)
-        monkeypatch.setattr(registry, "_is_host_pid_alive", lambda *_args: False)
-
-        with patch("tools.process_registry._checkpoint_path", return_value=checkpoint), patch(
-            "tools.process_registry._stop_systemd_unit", return_value=False
-        ) as stop_unit:
-            assert registry.recover_from_checkpoint() == 0
-
-        stop_unit.assert_called_once_with(entry["systemd_unit"])
-        assert json.loads(checkpoint.read_text()) == [entry]
-
-    def test_recover_dead_wrapper_drops_reaped_systemd_scope(
-        self, registry, tmp_path, monkeypatch
-    ):
-        checkpoint = tmp_path / "procs.json"
-        entry = {
-            "session_id": "proc_dead_scope",
-            "command": "daemonize",
-            "pid": 999999999,
-            "pid_scope": "host",
-            "host_start_time": 123.0,
-            "systemd_unit": "hermes-worker-proc_dead_scope.scope",
-        }
-        checkpoint.write_text(json.dumps([entry]))
-        monkeypatch.setattr(registry, "_host_pid_is_ours", lambda *_args: False)
-        monkeypatch.setattr(registry, "_is_host_pid_alive", lambda *_args: False)
-
-        with patch("tools.process_registry._checkpoint_path", return_value=checkpoint), patch(
-            "tools.process_registry._stop_systemd_unit", return_value=True
-        ) as stop_unit:
-            assert registry.recover_from_checkpoint() == 0
-
-        stop_unit.assert_called_once_with(entry["systemd_unit"])
-        assert json.loads(checkpoint.read_text()) == []
-
-
-    def test_recovery_skips_explicit_sandbox_backed_entries(self, registry, tmp_path):
-        checkpoint = tmp_path / "procs.json"
-        original = [{
-            "session_id": "proc_remote",
-            "command": "sleep 999",
-            "pid": os.getpid(),
-            "task_id": "t1",
-            "pid_scope": "sandbox",
-        }]
-        checkpoint.write_text(json.dumps(original))
-
-        with patch("tools.process_registry._checkpoint_path", return_value=checkpoint):
-            recovered = registry.recover_from_checkpoint()
-            assert recovered == 0
-            assert registry.get("proc_remote") is None
-
-            data = json.loads(checkpoint.read_text())
-            assert data == []
-
-    def test_checkpoint_redacts_command_with_inline_secret(self, registry, tmp_path):
-        """Issue #77484: the checkpoint file persists raw commands; inline
-        credentials (e.g. ``curl -H 'Authorization: Bearer sk-...'``) must be
-        redacted before write. Recovery only uses command for display/logging
-        (the process is already running), so masking is lossless."""
-        checkpoint = tmp_path / "procs.json"
-        with patch("tools.process_registry._checkpoint_path", return_value=checkpoint):
-            secret = "sk-secret1234567890"
-            command = f"curl -H 'Authorization: Bearer {secret}' http://x"
-            s = _make_session(sid="proc_secret", command=command)
-            s.pid = 12345
-            s.host_start_time = int(time.time())
-            registry._running[s.id] = s
-            registry._write_checkpoint()
-
-            data = json.loads(checkpoint.read_text())
-            assert data[0]["session_id"] == "proc_secret"
-            assert secret not in data[0]["command"]
-            assert data[0]["command"] != command

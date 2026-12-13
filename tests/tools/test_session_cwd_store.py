@@ -262,3 +262,19 @@ def test_inherit_session_cwds_copies_every_named_target_scope(monkeypatch):
     assert count == 2
     assert tt.get_session_cwd("child", target="alpha") == "/alpha/work"
     assert tt.get_session_cwd("child", target="beta") == "/beta/work"
+
+
+def test_identical_task_ids_do_not_share_cwd_across_hosted_sandboxes(monkeypatch):
+    from agent.runtime_scope import bind_state
+    from terminal_backends.conformance import hosted_scope_for
+    from tools import terminal_tool as terminal
+
+    monkeypatch.setattr(terminal, "_session_cwd", {})
+    monkeypatch.setattr(terminal, "_session_cwd_specs", {})
+    with bind_state(hosted_scope_for("one")):
+        terminal.record_session_cwd("task", "/home/one")
+    with bind_state(hosted_scope_for("two")):
+        assert terminal.get_session_cwd("task") is None
+        terminal.clear_session_cwd("task")
+    with bind_state(hosted_scope_for("one")):
+        assert terminal.get_session_cwd("task") == "/home/one"

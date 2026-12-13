@@ -1,5 +1,6 @@
 """SSH remote execution environment with ControlMaster connection persistence."""
 
+from hermes_cli import profiles
 import contextlib
 import hashlib
 import logging
@@ -33,9 +34,8 @@ _SSH_MULTIPLEX = os.name != "nt"
 
 def _active_profile_identity() -> str:
     """Return the current Hermes profile without exposing it in socket paths."""
-    from hermes_cli.profiles import get_active_profile_name
 
-    return str(get_active_profile_name() or "default")
+    return str(profiles.get_active_profile_name() or "default")
 
 
 def _ensure_ssh_available() -> None:
@@ -118,7 +118,7 @@ class SSHEnvironment(BaseEnvironment):
                  timeout: int = 60, port: int = 22, key_path: str = "",
                  probe_only: bool = False, sync_files: bool = True, persistent: bool = True,
                  runtime_scope: str = "", profile_name: str | None = None):
-        from tools.terminal_tool_config import coerce_ssh_remote_cwd
+        from terminal_backends.config import coerce_ssh_remote_cwd
 
         # cwd may be a raw terminal.cwd naming a directory on the machine running Hermes; coercion is
         # idempotent, so callers that already coerced are unaffected.

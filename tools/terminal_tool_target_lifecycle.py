@@ -4,6 +4,7 @@ Only target-specific lifecycle mechanics live here; backend construction and
 legacy terminal control flow remain in their dedicated modular components.
 """
 from __future__ import annotations
+
 import asyncio
 import inspect
 import logging
@@ -12,7 +13,7 @@ import time
 from contextlib import contextmanager
 from contextvars import ContextVar
 from typing import Any, Dict, Hashable, Mapping, Optional
-from tools.terminal_tool_config import _CONTAINER_BACKENDS
+from terminal_backends.config import _CONTAINER_BACKENDS
 from tools.execution_targets import ExecutionTargetResolution
 
 logger = logging.getLogger("tools.terminal_tool")
@@ -30,23 +31,21 @@ _tool_environment_lease: ContextVar[Optional[_EnvironmentTurnLease]] = ContextVa
 
 
 def _turn_scope_key(task_id: Hashable) -> Hashable:
-    from tools.terminal_tool import _profile_scoped_task_key, _resolve_container_task_id, _target_resolution
     try:
-        resolution = _target_resolution(None)
-        collapsed = _resolve_container_task_id(
+        resolution = _tt._target_resolution(None)
+        collapsed = _tt._resolve_container_task_id(
             str(task_id),
             config=resolution.config,
         )
         return resolution.scope_task_key(collapsed)
     except ValueError:
-        collapsed = _resolve_container_task_id(str(task_id))
-        return _profile_scoped_task_key(collapsed)
+        collapsed = _tt._resolve_container_task_id(str(task_id))
+        return _tt._profile_scoped_task_key(collapsed)
 
 
 def _run_deferred_environment_cleanup(task_id: Hashable) -> None:
-    from tools.terminal_tool_lifecycle import cleanup_vm
     try:
-        cleanup_vm(
+        lifecycle.cleanup_vm(
             task_id,
             preserve_persistent=True,
             include_collapsed=True,
@@ -70,17 +69,15 @@ def _turn_keys_overlap(left: Hashable, right: Hashable) -> bool:
 
 
 def _related_active_turns_unlocked(environment_key: Hashable) -> int:
-    from tools.terminal_tool import _active_turn_counts
     return sum(
-        count for key, count in _active_turn_counts.items()
+        count for key, count in _tt._active_turn_counts.items()
         if _turn_keys_overlap(key, environment_key)
     )
 
 
 def _register_environment_turn_key(key: Hashable) -> Hashable:
-    from tools.terminal_tool import _active_turn_counts
     with _active_turn_counts_lock:
-        _active_turn_counts[key] = _active_turn_counts.get(key, 0) + 1
+        _tt._active_turn_counts[key] = _tt._active_turn_counts.get(key, 0) + 1
     return key
 
 
@@ -89,21 +86,20 @@ def register_environment_turn(task_id: Hashable) -> Hashable:
 
 
 def _release_environment_turn_key(key: Hashable) -> int:
-    from tools.terminal_tool import _active_turn_counts, _deferred_environment_cleanups
     deferred_task_ids = []
     with _active_turn_counts_lock:
-        current = _active_turn_counts.get(key, 0)
+        current = _tt._active_turn_counts.get(key, 0)
         if current <= 1:
-            _active_turn_counts.pop(key, None)
+            _tt._active_turn_counts.pop(key, None)
         else:
-            _active_turn_counts[key] = current - 1
+            _tt._active_turn_counts[key] = current - 1
         remaining = _related_active_turns_unlocked(key)
         for deferred_key, deferred_task_id in list(
-            _deferred_environment_cleanups.items()
+            _tt._deferred_environment_cleanups.items()
         ):
             if _related_active_turns_unlocked(deferred_key) == 0:
                 deferred_task_ids.append(deferred_task_id)
-                _deferred_environment_cleanups.pop(deferred_key, None)
+                _tt._deferred_environment_cleanups.pop(deferred_key, None)
     for deferred_task_id in deferred_task_ids:
         _run_deferred_environment_cleanup(deferred_task_id)
     return remaining
@@ -114,13 +110,12 @@ def release_environment_turn(task_id: Hashable) -> int:
 
 
 def defer_environment_turn_cleanup(task_id: Hashable) -> None:
-    from tools.terminal_tool import _deferred_environment_cleanups
     # Run collapsed cleanup when the final overlapping lease releases.
     key = _turn_scope_key(task_id)
     run_now = False
     with _active_turn_counts_lock:
         if _related_active_turns_unlocked(key) > 0:
-            _deferred_environment_cleanups.setdefault(key, task_id)
+            _tt._deferred_environment_cleanups.setdefault(key, task_id)
         else:
             run_now = True
     if run_now:
@@ -204,24 +199,22 @@ def execution_environment_turn_key(
     *,
     task_id: Hashable | None = None,
 ) -> Hashable | None:
-    from tools.terminal_tool import _resolve_container_task_id
     if function_name not in {
         "terminal", "read_file", "write_file", "patch", "search_files",
-        "execute_code", "process",
+        "execute_code", "process_manage", "process",
     }:
         return None
     task_id = arguments.get("task_id") or task_id
     if not task_id:
         return None
-    if function_name == "process":
+    if function_name in {"process", "process_manage"}:
         # Follow-up calls select a persisted session_id rather than a target.
         # A parent-scope lease safely covers whichever named runtime owns it.
         return _turn_scope_key(task_id)
     try:
-        from tools.execution_targets import resolve_execution_target
 
-        resolution = resolve_execution_target(arguments.get("execution_target"))
-        base_task_id = _resolve_container_task_id(
+        resolution = execution_targets.resolve_execution_target(arguments.get("execution_target"))
+        base_task_id = _tt._resolve_container_task_id(
             str(task_id),
             config=resolution.config,
         )
@@ -270,22 +263,19 @@ def _build_environment_constructor_configs(
     base_task_id: str,
 ) -> tuple[Optional[dict[str, Any]], Optional[dict[str, Any]], Optional[dict[str, Any]]]:
     """Extend the canonical backend shapers with the frozen target identity."""
-    from tools.terminal_tool_backends import (
-        _container_config_from_config, _ssh_config_from_config, _local_config_from_config)
-    from tools.terminal_tool_config import _is_container_backend
     env_type = config["env_type"]
     container_config = None
-    if _is_container_backend(env_type):
-        container_config = _container_config_from_config(config)
+    if backend_config._is_container_backend(env_type):
+        container_config = backends._container_config_from_config(config)
         container_config["lifetime_seconds"] = config.get("lifetime_seconds", 300)
         if resolution.named:
             container_config.update(
                 storage_task_id=resolution.storage_task_id(base_task_id),
                 legacy_storage_task_id=resolution.legacy_backend_task_id(base_task_id))
-    ssh_config = _ssh_config_from_config(config) if env_type == "ssh" else None
+    ssh_config = backends._ssh_config_from_config(config) if env_type == "ssh" else None
     if ssh_config is not None:
         ssh_config["runtime_scope"] = resolution.security_scope if resolution.named else ""
-    local_config = _local_config_from_config(config) if env_type == "local" else None
+    local_config = backends._local_config_from_config(config) if env_type == "local" else None
     return container_config, ssh_config, local_config
 
 
@@ -336,13 +326,13 @@ def _environment_has_stable_storage(env: Any) -> bool:
 
 def _has_active_environment_process(env: Any) -> bool:
     """Retain retired resources while their tracked background jobs own them."""
-    from tools.process_registry import process_registry
-    checker = getattr(process_registry, "has_active_environment", None)
+    registry = lifecycle._process_registry()
+    checker = getattr(registry, "has_active_environment", None)
     if checker is not None:
         return bool(checker(env))
-    with process_registry._lock:
+    with registry._lock:
         return any(session.env_ref is env and not session.exited
-                   for session in process_registry._running.values())
+                   for session in registry._running.values())
 
 
 def _environment_replacement_is_busy(env: Any, environment_key: Hashable) -> bool:
@@ -354,7 +344,6 @@ def _environment_replacement_is_busy(env: Any, environment_key: Hashable) -> boo
     if active > owned:
         return True
     try:
-        from tools.process_registry import process_registry
 
         return _has_active_environment_process(env)
     except Exception:
@@ -406,7 +395,6 @@ def _cleanup_environment_resource(
             return
 
         if inspect.isawaitable(result):
-            import asyncio
 
             try:
                 loop = asyncio.new_event_loop()
@@ -462,7 +450,6 @@ def _prepare_environment_replacement(
     caller holds the per-environment creation lock; this helper owns the shared
     detach/cleanup/restore handoff used by terminal, file, and execute_code.
     """
-    from tools.terminal_tool import _active_environments, _env_lock, _last_activity
     if env is None:
         return False
     if _environment_replacement_is_busy(env, environment_key):
@@ -474,20 +461,20 @@ def _prepare_environment_replacement(
     if not _environment_has_stable_storage(env):
         return False
 
-    with _env_lock:
-        if _active_environments.get(environment_key) is not env:
+    with _tt._env_lock:
+        if _tt._active_environments.get(environment_key) is not env:
             raise _EnvironmentReplacementBusyError(
                 f"Execution target {target_name!r} changed again while its "
                 "previous runtime was being retired. Retry the operation."
             )
         owned_keys = [
-            (key, key in _last_activity, _last_activity.get(key, 0.0))
-            for key, candidate in list(_active_environments.items())
+            (key, key in _tt._last_activity, _tt._last_activity.get(key, 0.0))
+            for key, candidate in list(_tt._active_environments.items())
             if candidate is env
         ]
         for key, _, _ in owned_keys:
-            _active_environments.pop(key, None)
-            _last_activity.pop(key, None)
+            _tt._active_environments.pop(key, None)
+            _tt._last_activity.pop(key, None)
 
     try:
         _cleanup_environment_resource(
@@ -496,12 +483,12 @@ def _prepare_environment_replacement(
             preserve_storage=True,
         )
     except BaseException as exc:
-        with _env_lock:
+        with _tt._env_lock:
             for key, had_activity, activity in owned_keys:
-                if key not in _active_environments:
-                    _active_environments[key] = env
+                if key not in _tt._active_environments:
+                    _tt._active_environments[key] = env
                     if had_activity:
-                        _last_activity[key] = activity
+                        _tt._last_activity[key] = activity
         if isinstance(exc, Exception):
             raise _EnvironmentReplacementCleanupError(
                 "Could not retire the previous persistent Docker runtime for "
@@ -513,12 +500,11 @@ def _prepare_environment_replacement(
 
 def _retire_replaced_environment(env: Any, task_key: Hashable) -> None:
     """Defer teardown until no operation/process can still reference *env*."""
-    from tools.terminal_tool import _retired_environments, _retired_environments_lock
     if env is None:
         return
-    with _retired_environments_lock:
-        if all(existing_env is not env for _, existing_env, _ in _retired_environments):
-            _retired_environments.append((task_key, env, time.time()))
+    with _tt._retired_environments_lock:
+        if all(existing_env is not env for _, existing_env, _ in _tt._retired_environments):
+            _tt._retired_environments.append((task_key, env, time.time()))
 
 
 def _collect_retired_environments(
@@ -528,18 +514,13 @@ def _collect_retired_environments(
     require_idle: bool = True,
 ) -> list[tuple[Hashable, Any]]:
     """Detach retired resources that are old enough and no longer in use."""
-    from tools.terminal_tool import _retired_environments, _retired_environments_lock
     now = time.time()
     ready: list[tuple[Hashable, Any]] = []
     keep: list[tuple[Hashable, Any, float]] = []
-    try:
-        from tools.process_registry import process_registry
-    except ImportError:
-        process_registry = None
 
-    with _retired_environments_lock:
-        candidates = list(_retired_environments)
-        _retired_environments.clear()
+    with _tt._retired_environments_lock:
+        candidates = list(_tt._retired_environments)
+        _tt._retired_environments.clear()
 
     for retired_key, env, retired_at in candidates:
         if task_key is not None and retired_key != task_key:
@@ -548,8 +529,8 @@ def _collect_retired_environments(
         busy = False
         if require_idle:
             busy = _active_turns_for_environment_key(retired_key) > 0
-            if not busy and process_registry is not None:
-                busy = (process_registry.has_active_processes(retired_key)
+            if not busy:
+                busy = (lifecycle._process_registry().has_active_processes(retired_key)
                         or _has_active_environment_process(env))
         if busy or now - retired_at < min_age_seconds:
             keep.append((retired_key, env, retired_at))
@@ -559,9 +540,9 @@ def _collect_retired_environments(
     # Merge records retired concurrently while we performed potentially slow
     # process liveness checks. Avoid duplicate records by environment identity.
     ready_ids = {id(env) for _, env in ready}
-    with _retired_environments_lock:
+    with _tt._retired_environments_lock:
         concurrent = [
-            record for record in _retired_environments
+            record for record in _tt._retired_environments
             if id(record[1]) not in ready_ids
         ]
         seen = {id(record[1]) for record in concurrent}
@@ -569,7 +550,7 @@ def _collect_retired_environments(
             record for record in keep
             if id(record[1]) not in seen
         )
-        _retired_environments[:] = concurrent
+        _tt._retired_environments[:] = concurrent
     return ready
 
 
@@ -607,3 +588,11 @@ def _cleanup_retired_environments(
                 )
                 _retire_replaced_environment(env, retired_key)
     return cleaned
+
+
+# These collaborators also import this module; resolve their attributes only at call time.
+from terminal_backends import backends
+from terminal_backends import config as backend_config
+from terminal_backends import lifecycle
+from tools import execution_targets
+from tools import terminal_tool as _tt

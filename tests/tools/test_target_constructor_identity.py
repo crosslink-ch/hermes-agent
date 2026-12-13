@@ -6,7 +6,8 @@ import pytest
 
 @pytest.mark.parametrize("backend", ["ssh", "docker"])
 def test_file_first_creation_keeps_named_constructor_identity(tmp_path, monkeypatch, backend):
-    from tools import file_tools, terminal_tool
+    from tools import file_tools
+    from tools import terminal_tool
     from tools.execution_targets import execution_target_config_scope, resolve_execution_target
     target = {"backend": backend, "cwd": "/workspace"}
     if backend == "ssh":

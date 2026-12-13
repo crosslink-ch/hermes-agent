@@ -7,6 +7,12 @@ terminal configuration stays on the existing environment-variable path.
 
 from __future__ import annotations
 
+from agent import secret_scope
+from hermes_cli import config as cli_config
+from hermes_cli import config_defaults
+from hermes_cli import managed_scope
+import functools
+import hermes_constants
 from copy import deepcopy
 from contextlib import contextmanager
 from contextvars import ContextVar
@@ -165,9 +171,8 @@ _fingerprint_key_lock = threading.Lock()
 
 def _target_fingerprint_key() -> bytes:
     """Return a stable, private machine/profile key for exposed target digests."""
-    from hermes_constants import get_hermes_home
 
-    path = Path(get_hermes_home()) / ".execution-target-fingerprint-key"
+    path = Path(hermes_constants.get_hermes_home()) / ".execution-target-fingerprint-key"
     with _fingerprint_key_lock:
         cached = _fingerprint_keys.get(path)
         if cached is not None:
@@ -277,16 +282,32 @@ def frozen_execution_target_config():
         yield
 
 
+_device_execution = ContextVar("device_execution", default=False)
+
+
+@contextmanager
+def device_execution_scope():
+    """A user-device grant is a route in its own right, not the agent's default target."""
+    token = _device_execution.set(True)
+    try:
+        yield
+    finally:
+        _device_execution.reset(token)
+
+
 def _active_profile_scope() -> str:
     """Return a stable multiplex-profile scope, empty in legacy mode."""
-    from agent.secret_scope import is_multiplex_active
-    if not is_multiplex_active():
+    if not secret_scope.is_multiplex_active():
         return ""
-    from hermes_constants import get_hermes_home
 
     # Identity failures must propagate, never alias a routed profile to legacy.
-    home = str(get_hermes_home().resolve())
+    home = str(hermes_constants.get_hermes_home().resolve())
     return hashlib.sha256(home.encode("utf-8")).hexdigest()[:12]
+
+
+def profile_task_key(task_key: Hashable, profile_scope: str) -> Hashable:
+    """Namespace a task without resolving config: teardown can outlive a profile home."""
+    return f"profile-{profile_scope}:{task_key}" if profile_scope else task_key
 
 
 @dataclass(frozen=True)
@@ -339,9 +360,7 @@ class ExecutionTargetResolution:
         return hashlib.sha256(value.encode("utf-8")).hexdigest()[:20]
 
     def scope_task_key(self, task_key: Hashable) -> Hashable:
-        if not self.profile_scope:
-            return task_key
-        return f"profile-{self.profile_scope}:{task_key}"
+        return profile_task_key(task_key, self.profile_scope)
 
     def environment_key(self, task_key: Hashable) -> Hashable:
         """Scope an already-collapsed environment key to this target."""
@@ -391,9 +410,8 @@ class ExecutionTargetResolution:
         base_digest = hashlib.sha256(
             base_task_id.encode("utf-8", errors="surrogatepass")
         ).hexdigest()[:16]
-        from hermes_constants import get_hermes_home
 
-        home = str(get_hermes_home().resolve())
+        home = str(hermes_constants.get_hermes_home().resolve())
         owner = f"{self.profile_scope}\0{home}\0{self.target}"
         owner_digest = hashlib.sha256(owner.encode("utf-8")).hexdigest()[:20]
         return f"task-{base_digest}-storage-{owner_digest}"
@@ -419,17 +437,15 @@ class ExecutionTargetResolution:
 
 def _load_static_unscoped_config() -> dict[str, Any]:
     """Load static effective config without runtime target fragments."""
-    from agent.secret_scope import is_multiplex_active
 
-    multiplex = is_multiplex_active()
+    multiplex = secret_scope.is_multiplex_active()
     if not multiplex:
         with _classic_config_lock:
             override = deepcopy(_classic_config_override)
         if override is not None:
             return override
-    from hermes_cli.config import load_config_readonly
 
-    config = load_config_readonly()
+    config = cli_config.load_config_readonly()
     return config if isinstance(config, dict) else {}
 
 
@@ -440,9 +456,8 @@ def load_static_execution_target_config() -> dict[str, Any]:
 
 def _load_unscoped_config() -> dict[str, Any]:
     """Load live static config plus the current profile registry."""
-    from tools.execution_target_overlay import overlay_runtime_execution_targets
 
-    return overlay_runtime_execution_targets(_load_static_unscoped_config())
+    return target_overlay.overlay_runtime_execution_targets(_load_static_unscoped_config())
 
 
 def _load_merged_config() -> dict[str, Any]:
@@ -451,9 +466,8 @@ def _load_merged_config() -> dict[str, Any]:
     if override is not None:
         if _frozen_config_active.get():
             return deepcopy(override)
-        from tools.execution_target_overlay import overlay_runtime_execution_targets
 
-        return overlay_runtime_execution_targets(override)
+        return target_overlay.overlay_runtime_execution_targets(override)
     return _load_unscoped_config()
 
 
@@ -540,7 +554,6 @@ def _validate_named_target_entry(
     backend: str,
 ) -> None:
     """Fail fast on misspelled, inapplicable, or malformed target settings."""
-    from functools import partial
 
     _validate_setting_names(name, entry, backend)
     allowed = _TARGET_COMMON_SETTINGS | _TARGET_BACKEND_SETTINGS[backend]
@@ -551,7 +564,7 @@ def _validate_named_target_entry(
         )
 
     for key in allowed & set(effective):
-        _validate_setting_value(key, effective[key], partial(invalid, key))
+        _validate_setting_value(key, effective[key], functools.partial(invalid, key))
 
     if backend == "ssh":
         for key in ("ssh_host", "ssh_user"):
@@ -580,8 +593,6 @@ def _explicit_legacy_terminal_keys(
     and the terminal tool's canonical defaults.  This deliberately prefers an
     existing environment value when project provenance is ambiguous.
     """
-    from hermes_cli.config import effective_terminal_config, read_raw_config
-    from hermes_cli.config_defaults import DEFAULT_CONFIG
 
     authority: set[str] = set()
 
@@ -590,12 +601,11 @@ def _explicit_legacy_terminal_keys(
             return
         terminal = source.get("terminal")
         if isinstance(terminal, Mapping):
-            authority.update(effective_terminal_config(dict(terminal)))
+            authority.update(cli_config.effective_terminal_config(dict(terminal)))
 
     if os.environ.get("HERMES_IGNORE_USER_CONFIG") != "1":
-        _collect_authority(read_raw_config())
+        _collect_authority(cli_config.read_raw_config())
     try:
-        from hermes_cli import managed_scope
 
         _collect_authority(managed_scope.load_managed_config())
     except (ImportError, OSError, ValueError):
@@ -611,7 +621,7 @@ def _explicit_legacy_terminal_keys(
     if "backend" not in values and "env_type" in flat:
         values["backend"] = flat["env_type"]
 
-    shared = DEFAULT_CONFIG.get("terminal", {})
+    shared = config_defaults.DEFAULT_CONFIG.get("terminal", {})
     shared = shared if isinstance(shared, Mapping) else {}
     explicit: set[str] = set()
     missing = object()
@@ -645,26 +655,24 @@ def synthesize_legacy_default_target(
     legacy = resolve_execution_target(config=config)
     if legacy.named:
         return None
-    from tools.terminal_tool import _get_env_config
 
-    from agent.secret_scope import is_multiplex_active
 
-    multiplex = is_multiplex_active()
+    multiplex = secret_scope.is_multiplex_active()
 
     flat = dict(legacy.config)
     if multiplex:
         # Process-global TERMINAL_* belongs to no profile in multiplex mode.
-        effective = _get_env_config(flat)
+        effective = config_terminal.legacy_terminal_settings(flat)
         explicit_keys = set(_TARGET_ENTRY_SETTINGS) & set(flat)
     else:
         # Start with the canonical environment that legacy terminal execution
         # actually uses.  Only raw/managed authority (or a conservative
         # non-default project fallback) may replace an ambient value.
-        ambient = _get_env_config()
+        ambient = config_terminal.legacy_terminal_settings()
         ambient_backend = (
             str(ambient.get("env_type") or legacy.backend or "local").strip().lower()
         )
-        canonical_defaults = _get_env_config({})
+        canonical_defaults = config_terminal.legacy_terminal_settings({})
         explicit_keys = _explicit_legacy_terminal_keys(flat, canonical_defaults)
         seeded = {
             "backend": ambient_backend,
@@ -690,7 +698,7 @@ def synthesize_legacy_default_target(
                 # erase a concrete legacy TERMINAL_CWD value.
                 continue
             seeded[key] = deepcopy(value)
-        effective = _get_env_config(seeded)
+        effective = config_terminal.legacy_terminal_settings(seeded)
 
     backend = (
         str(effective.get("env_type") or legacy.backend or "local").strip().lower()
@@ -720,6 +728,13 @@ def synthesize_legacy_default_target(
     return target_config
 
 
+def device_target(target: Optional[str]) -> ExecutionTargetResolution:
+    """The bridge already qualified the device task for this profile; never re-key its grant."""
+    if target is not None:
+        raise ExecutionTargetError("A user-device call cannot select an execution target.")
+    return ExecutionTargetResolution(target="default", backend="device", config={}, named=False)
+
+
 def resolve_execution_target(
     target: Optional[str] = None,
     *,
@@ -735,6 +750,8 @@ def resolve_execution_target(
     if target is not None and (not isinstance(target, str) or not target):
         raise ExecutionTargetError("Execution target must be a non-empty string.")
 
+    if config is None and _device_execution.get():
+        return device_target(target)
     root = config if config is not None else _load_merged_config()
     profile_scope = _active_profile_scope()
     if not isinstance(root, Mapping):
@@ -748,11 +765,8 @@ def resolve_execution_target(
     raw_targets = terminal.get("targets")
     if raw_targets is None or raw_targets == {}:
         if target not in (None, "default"):
-            from tools.execution_target_lifecycle import (
-                unavailable_runtime_target_message,
-            )
 
-            unavailable = unavailable_runtime_target_message(root, target)
+            unavailable = target_registry_state.unavailable_runtime_target_message(root, target)
             if unavailable:
                 raise ExecutionTargetError(unavailable)
             raise ExecutionTargetError(
@@ -797,11 +811,8 @@ def resolve_execution_target(
     selected = target if target is not None else terminal.get("default_target")
     if not isinstance(selected, str) or not selected or selected not in raw_targets:
         if target is not None:
-            from tools.execution_target_lifecycle import (
-                unavailable_runtime_target_message,
-            )
 
-            unavailable = unavailable_runtime_target_message(root, target)
+            unavailable = target_registry_state.unavailable_runtime_target_message(root, target)
             if unavailable:
                 raise ExecutionTargetError(unavailable)
             prefix = f"Unknown execution target {target!r}."
@@ -842,9 +853,8 @@ def resolve_execution_target(
     _validate_named_target_entry(
         selected, raw_targets[selected], merged, backend,
     )
-    from tools.execution_target_lifecycle import runtime_record_metadata
 
-    runtime_records = runtime_record_metadata(root, selected, status="active")
+    runtime_records = target_registry_state.runtime_record_metadata(root, selected, status="active")
     runtime_record = runtime_records[0] if len(runtime_records) == 1 else {}
     return ExecutionTargetResolution(
         target=selected, backend=backend, config=merged, named=True,
@@ -886,3 +896,9 @@ def list_execution_targets(
         resolve_execution_target(name, config=root)
         for name in sorted(targets)
     )
+
+
+# These collaborators also import this module; resolve their attributes only at call time.
+from tools import execution_target_lifecycle as target_registry_state
+from tools import execution_target_overlay as target_overlay
+from hermes_cli import config_terminal

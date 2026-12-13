@@ -6,7 +6,8 @@ import pytest
 
 @pytest.mark.parametrize("background", [False, True])
 def test_terminal_dispatch_binds_sudo_to_selected_target(monkeypatch, background):
-    from tools import terminal_tool as terminal, terminal_tool_sudo as sudo
+    from tools import terminal_tool as terminal
+    from terminal_backends import sudo
     from tools.execution_targets import execution_target_config_scope, resolve_execution_target
     from types import SimpleNamespace
     config = {"terminal": {"default_target": "alpha", "targets": {

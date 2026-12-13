@@ -6,6 +6,8 @@ Split out of ``tools/terminal_tool.py``; every public/patched name is re-importe
 so ``tools.terminal_tool.<name>`` keeps resolving (and monkeypatching) as before.
 """
 
+from hermes_cli import config as cli_config
+from hermes_cli import config_defaults
 import functools
 import logging
 import json
@@ -345,12 +347,12 @@ def _apply_task_cwd_override(
         if is_host_path:
             config["host_cwd"] = candidate
             return "/workspace"
-    if _is_container_backend(env_type) and _is_unusable_container_cwd(cwd):
+    if env_type and _is_container_backend(env_type) and _is_unusable_container_cwd(cwd):
         return config["cwd"]
     return cwd
 
 
-def _get_env_config(terminal_config: Optional[dict[str, Any]] = None) -> dict[str, Any]:
+def resolve_env_config(_tt, terminal_config: Optional[dict[str, Any]] = None) -> dict[str, Any]:
     """Return canonical terminal config for legacy env vars or a target mapping.
 
     ``terminal_config is None`` is the historical flat/env-driven path.  A
@@ -358,8 +360,6 @@ def _get_env_config(terminal_config: Optional[dict[str, Any]] = None) -> dict[st
     are parsed without mutating ``os.environ`` so concurrent target calls
     cannot affect each other.
     """
-    from tools import terminal_tool as _tt  # late-bound: tests and callers patch these names there
-    from hermes_cli.config_defaults import DEFAULT_SANDBOX_IMAGE as default_image
     if terminal_config is None:
         _tt._ensure_terminal_env_bridged()
 
@@ -476,8 +476,7 @@ def _get_env_config(terminal_config: Optional[dict[str, Any]] = None) -> dict[st
     cwd = str(_get("cwd", "TERMINAL_CWD", default_cwd) or default_cwd)
     if env_type == "local" and cwd in {".", "./", "auto", "cwd"}:
         cwd = _tt._safe_getcwd()
-    from hermes_cli.config import _is_ssh_remote_tilde_cwd
-    if cwd and cwd != default_cwd and not _is_ssh_remote_tilde_cwd(env_type, cwd):
+    if cwd and cwd != default_cwd and not cli_config._is_ssh_remote_tilde_cwd(env_type, cwd):
         cwd = os.path.expanduser(cwd)
     host_cwd = None
     if env_type == "docker" and mount_docker_cwd:
@@ -507,10 +506,10 @@ def _get_env_config(terminal_config: Optional[dict[str, Any]] = None) -> dict[st
     return {
         "env_type": env_type,
         "modal_mode": _tt.coerce_modal_mode(_get("modal_mode", "TERMINAL_MODAL_MODE", "auto")),
-        "docker_image": str(_get("docker_image", "TERMINAL_DOCKER_IMAGE", default_image)),
+        "docker_image": str(_get("docker_image", "TERMINAL_DOCKER_IMAGE", config_defaults.DEFAULT_SANDBOX_IMAGE)),
         "docker_forward_env": docker_forward_env,
-        "modal_image": str(_get("modal_image", "TERMINAL_MODAL_IMAGE", default_image)),
-        "daytona_image": str(_get("daytona_image", "TERMINAL_DAYTONA_IMAGE", default_image)),
+        "modal_image": str(_get("modal_image", "TERMINAL_MODAL_IMAGE", config_defaults.DEFAULT_SANDBOX_IMAGE)),
+        "daytona_image": str(_get("daytona_image", "TERMINAL_DAYTONA_IMAGE", config_defaults.DEFAULT_SANDBOX_IMAGE)),
         "vercel_runtime": str(_get("vercel_runtime", "TERMINAL_VERCEL_RUNTIME", "")).strip(),
         "docker_image_pinned": _bool("docker_image_pinned", "TERMINAL_DOCKER_IMAGE_PINNED", False),
         "vercel_image": str(_get("vercel_image", "TERMINAL_VERCEL_IMAGE", "")).strip(),

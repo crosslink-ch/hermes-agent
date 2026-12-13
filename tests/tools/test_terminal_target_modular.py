@@ -2,7 +2,7 @@
 import json
 
 import pytest
-from tools.terminal_tool_lifecycle import get_active_env
+from terminal_backends.lifecycle import get_active_env
 
 
 @pytest.fixture
@@ -90,7 +90,7 @@ def test_legacy_flat_target_keeps_string_environment_key(monkeypatch, isolated):
 
 
 def test_named_background_spawn_carries_target_generation(isolated):
-    from tools.process_registry import process_registry
+    from terminal_backends.process_registry import process_registry
     tt, targets, _config, *_ = isolated
     spawned = json.loads(tt.terminal_tool(
         "sleep 0.1", task_id="s", execution_target="beta", background=True,
@@ -107,7 +107,7 @@ def test_named_background_spawn_carries_target_generation(isolated):
 
 
 def test_named_sudo_cache_never_reads_another_target_or_generation(isolated):
-    from tools.terminal_tool_sudo import (
+    from terminal_backends.sudo import (
         _reset_cached_sudo_passwords, _get_cached_sudo_password,
         _scoped_sudo_execution, _set_cached_sudo_password,
         _transform_sudo_command,

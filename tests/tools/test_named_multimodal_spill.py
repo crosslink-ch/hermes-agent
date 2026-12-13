@@ -1,5 +1,5 @@
 """Named producing-target authority also covers the base's multimodal spills."""
-from tools import tool_result_storage as storage
+from tools import results as storage
 
 
 def test_multimodal_budget_with_missing_target_env_never_spills_to_host(monkeypatch):

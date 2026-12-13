@@ -17,6 +17,8 @@ Also hosts what ``tools.code_kernel_remote`` shares: owner resolution, registry,
 
 from __future__ import annotations
 
+from tools import code_execution_rpc as code_rpc
+from tools import code_execution_tool
 import atexit
 import glob
 import json
@@ -326,21 +328,18 @@ class CellAuthority:
             except Exception:
                 previous = None
         try:
-            identity = {}
+            identity: _IdentityKwargs = {}
             if self.session_id is not None:
                 identity["session_id"] = self.session_id
             if self.turn_id is not None:
                 identity["turn_id"] = self.turn_id
             if self.conversation_id is not None:
                 identity["conversation_id"] = self.conversation_id
-            from tools.code_execution_rpc import _inherited_rpc_authority
-            from tools.code_execution_tool import _dispatch_rpc_tool, _inherit_execution_target
-            target, scope, config = _inherited_rpc_authority(None, None, None)
-            bound_args = _inherit_execution_target(tool_name, tool_args, target, scope)
-            with programmatic_file_read():
-                return _dispatch_rpc_tool(
-                    lambda name, args, task_id: handle_function_call(name, args, task_id=task_id, **identity),
-                    tool_name, bound_args, self.task_id, config)
+            target, scope, config = code_rpc._inherited_rpc_authority(None, None, None)
+            bound_args = code_execution_tool._inherit_execution_target(tool_name, tool_args, target, scope)
+            return code_execution_tool._dispatch_rpc_tool(
+                lambda name, args, task_id: dispatch_sandbox_call(name, args, task_id, **identity),
+                tool_name, bound_args, self.task_id, config)
         finally:
             if previous is not None:
                 try:

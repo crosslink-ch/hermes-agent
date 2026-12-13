@@ -3,7 +3,7 @@ import gc
 import subprocess
 import weakref
 import pytest
-from tools.environments import docker as docker_env
+from terminal_backends import docker as docker_env
 from tests.tools.docker_environment_fixtures import (
     _make_dummy_env,
     _mock_subprocess_run,
@@ -13,7 +13,7 @@ from tests.tools.docker_environment_fixtures import (
 def test_persistent_storage_path_uses_stable_storage_task_id(
     monkeypatch, tmp_path,
 ):
-    from tools.environments import base as environment_base
+    from terminal_backends import environment as environment_base
 
     monkeypatch.setattr(docker_env, "find_docker", lambda: "/usr/bin/docker")
     monkeypatch.setattr(environment_base, "get_sandbox_dir", lambda: tmp_path)
@@ -34,7 +34,7 @@ def test_persistent_storage_path_uses_stable_storage_task_id(
 
 
 def test_legacy_named_target_storage_is_migrated(monkeypatch, tmp_path):
-    from tools.environments import base as environment_base
+    from terminal_backends import environment as environment_base
 
     monkeypatch.setattr(environment_base, "get_sandbox_dir", lambda: tmp_path)
     _mock_subprocess_run(monkeypatch)
@@ -94,7 +94,7 @@ def test_persistent_storage_retires_prior_process_runtime_on_spec_change(
 def test_persistent_storage_refuses_to_remove_live_peer_runtime(
     monkeypatch, tmp_path,
 ):
-    from tools.environments import base as environment_base
+    from terminal_backends import environment as environment_base
 
     monkeypatch.setattr(environment_base, "get_sandbox_dir", lambda: tmp_path)
     env = object.__new__(docker_env.DockerEnvironment)
@@ -130,7 +130,7 @@ def test_persistent_storage_refuses_to_remove_live_peer_runtime(
 def test_persistent_storage_retires_exact_runtime_when_egress_changes(
     monkeypatch, tmp_path,
 ):
-    from tools.environments import base as environment_base
+    from terminal_backends import environment as environment_base
 
     monkeypatch.setattr(environment_base, "get_sandbox_dir", lambda: tmp_path)
     env = object.__new__(docker_env.DockerEnvironment)
@@ -163,7 +163,7 @@ def test_persistent_storage_retires_exact_runtime_when_egress_changes(
 def test_runtime_lease_releases_when_environment_handle_is_dropped(
     monkeypatch, tmp_path,
 ):
-    from tools.environments import base as environment_base
+    from terminal_backends import environment as environment_base
 
     monkeypatch.setattr(environment_base, "get_sandbox_dir", lambda: tmp_path)
 
@@ -187,7 +187,7 @@ def test_runtime_lease_releases_when_environment_handle_is_dropped(
 def test_retracking_environment_replaces_lease_ownership_without_leak(
     monkeypatch, tmp_path,
 ):
-    from tools.environments import base as environment_base
+    from terminal_backends import environment as environment_base
 
     monkeypatch.setattr(environment_base, "get_sandbox_dir", lambda: tmp_path)
 
@@ -212,7 +212,7 @@ def test_retracking_environment_replaces_lease_ownership_without_leak(
 
 
 def test_storage_owner_lock_serializes_runtime_creation(monkeypatch, tmp_path):
-    from tools.environments import base as environment_base
+    from terminal_backends import environment as environment_base
 
     monkeypatch.setattr(environment_base, "get_sandbox_dir", lambda: tmp_path)
     first = docker_env._acquire_storage_creation_lease("stable-owner")
@@ -228,7 +228,7 @@ def test_storage_owner_lock_serializes_runtime_creation(monkeypatch, tmp_path):
 def test_persistent_storage_reconciles_exact_runtime_when_reuse_is_disabled(
     monkeypatch, tmp_path,
 ):
-    from tools.environments import base as environment_base
+    from terminal_backends import environment as environment_base
 
     monkeypatch.setattr(environment_base, "get_sandbox_dir", lambda: tmp_path)
     env = object.__new__(docker_env.DockerEnvironment)

@@ -1,7 +1,7 @@
 """Shared test fixtures and builders; no collected tests."""
 from io import StringIO
 import subprocess
-from tools.environments import docker as docker_env
+from terminal_backends import docker as docker_env
 
 def _mock_subprocess_run(monkeypatch):
     """Mock subprocess.run to intercept docker run -d and docker version calls.

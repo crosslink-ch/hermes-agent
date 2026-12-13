@@ -1,5 +1,5 @@
 def test_spawn_via_env_forwards_selected_cwd():
-    from tools.process_registry import ProcessRegistry
+    from terminal_backends.process_registry import ProcessRegistry
 
     calls = []
 
@@ -26,8 +26,8 @@ def test_spawn_via_env_forwards_selected_cwd():
 
 def test_named_process_metadata_survives_checkpoint_and_status(tmp_path, monkeypatch):
     import time
-    from tools.process_registry import ProcessRegistry, ProcessSession
-    from tools import process_registry as module
+    from terminal_backends.process_registry import ProcessRegistry, ProcessSession
+    from terminal_backends import process_registry as module
 
     monkeypatch.setattr(module, "_checkpoint_path", lambda: tmp_path / "processes.json")
     registry = ProcessRegistry()

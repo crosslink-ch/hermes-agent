@@ -5,6 +5,7 @@ resource limits (CPU, memory, disk), and optional filesystem persistence via
 bind mounts.
 """
 
+
 import datetime
 import hashlib
 import json
@@ -24,13 +25,13 @@ from pathlib import Path
 from typing import Optional, TextIO
 
 from hermes_constants import get_hermes_home
-from tools.environments.base import BaseEnvironment, EnvironmentConnectionError, _SHELL_ENV_NAME_RE
-from tools.terminal_tool_config import (
+from terminal_backends.environment import BaseEnvironment, EnvironmentConnectionError, _SHELL_ENV_NAME_RE
+from terminal_backends.config import (
     _host_path_key, _is_windows_drive_path, cwd_follows_host_mount, home_profile_name,
 )
-from tools.environments.base_output import _popen_bash
-from tools.environments import base as _environment_base
-from tools.environments.docker_egress import (
+from terminal_backends import environment as _environment_base
+from terminal_backends.environment_output import _popen_bash
+from terminal_backends.docker_egress import (
     _EGRESS_LABEL_KEY, _critical_egress_env_names, _egress_enforce_on_docker, _egress_proxy_args_for_docker,
     _egress_reuse_fingerprint, check_docker_env_collisions, check_extra_args_collisions,
     check_forward_env_collisions, merge_egress_env,
@@ -73,9 +74,8 @@ def _lease_dir(root: Path | None = None) -> Path:
     if root is not None:
         root.mkdir(parents=True, exist_ok=True)
         return root
-    from tools.environments.base import get_sandbox_dir
 
-    lease_dir = get_sandbox_dir() / "docker" / ".runtime-leases"
+    lease_dir = _environment_base.get_sandbox_dir() / "docker" / ".runtime-leases"
     lease_dir.mkdir(parents=True, exist_ok=True)
     return lease_dir
 
@@ -94,23 +94,28 @@ def _storage_lease_path(
     return _lease_dir(lease_root) / f"storage-{safe_label}.lock"
 
 
+if os.name == "nt":
+    try:
+        import portalocker
+    except ImportError:
+        portalocker = None
+else:
+    import fcntl
+
+
 def _try_file_lock(handle: TextIO, *, exclusive: bool) -> bool:
     """Acquire a non-blocking cross-process file lock on POSIX or Windows."""
     if os.name == "nt":
-        try:
-            import portalocker
-        except ImportError as exc:
+        if portalocker is None:
             raise RuntimeError(
                 "Persistent named Docker targets require portalocker on Windows."
-            ) from exc
+            )
         flags = portalocker.LOCK_EX if exclusive else portalocker.LOCK_SH
         try:
             portalocker.lock(handle, flags | portalocker.LOCK_NB)
         except portalocker.exceptions.LockException:
             return False
         return True
-
-    import fcntl
 
     flags = fcntl.LOCK_EX if exclusive else fcntl.LOCK_SH
     try:
@@ -122,12 +127,10 @@ def _try_file_lock(handle: TextIO, *, exclusive: bool) -> bool:
 
 def _unlock_file(handle: TextIO) -> None:
     if os.name == "nt":
-        import portalocker
-
+        if portalocker is None:
+            raise RuntimeError("Missing Windows lock provider")
         portalocker.unlock(handle)
         return
-    import fcntl
-
     fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
 
 
@@ -1055,7 +1058,8 @@ class DockerEnvironment(BaseEnvironment):
 
         # Init-time env forwarding args seed the snapshot.
         self._init_env_args = self._build_init_env_args()
-        _track_environment_container(self, self._container_id)
+        if self._container_id:
+            _track_environment_container(self, self._container_id)
         self.init_session()
         _release_storage_guard_early()
 
@@ -1477,7 +1481,8 @@ class DockerEnvironment(BaseEnvironment):
             logger.error("Recovery: init_session failed in new container: %s", e)
             return False
 
-        _track_environment_container(self, self._container_id)
+        if self._container_id:
+            _track_environment_container(self, self._container_id)
         logger.info("Recovery successful — new container %s", (self._container_id or "")[:12])
         self._mark_recreated()
         return True

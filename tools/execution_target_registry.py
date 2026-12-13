@@ -13,6 +13,7 @@ so there remains one production target validator.
 
 from __future__ import annotations
 
+import hermes_constants
 from contextlib import contextmanager
 from copy import deepcopy
 from dataclasses import dataclass
@@ -114,9 +115,8 @@ def _clone_snapshot(snapshot: RuntimeRegistrySnapshot) -> RuntimeRegistrySnapsho
 
 def registry_directory() -> Path:
     """Return the active profile's runtime target-fragment directory."""
-    from hermes_constants import get_hermes_home
 
-    return Path(get_hermes_home()) / "runtime" / "execution-targets.d"
+    return Path(hermes_constants.get_hermes_home()) / "runtime" / "execution-targets.d"
 
 
 def validate_provider_name(provider: str) -> str:
@@ -638,18 +638,20 @@ def _ensure_registry_directory() -> Path:
     return directory
 
 
+if os.name == "nt":
+    import msvcrt
+else:
+    import fcntl
+
+
 def _try_lock(handle: Any) -> bool:
     if os.name == "nt":
-        import msvcrt
-
         try:
             handle.seek(0)
             msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
             return True
         except OSError:
             return False
-    import fcntl
-
     try:
         fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
         return True
@@ -659,13 +661,9 @@ def _try_lock(handle: Any) -> bool:
 
 def _unlock(handle: Any) -> None:
     if os.name == "nt":
-        import msvcrt
-
         handle.seek(0)
         msvcrt.locking(handle.fileno(), msvcrt.LK_UNLCK, 1)
         return
-    import fcntl
-
     fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
 
 

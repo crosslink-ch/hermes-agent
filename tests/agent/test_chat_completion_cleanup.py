@@ -8,7 +8,8 @@ import pytest
 @pytest.mark.parametrize("headed", [False, True])
 def test_browser_cleanup_follows_headed_mode(monkeypatch, headed):
     from agent import chat_completion_helpers
-    from tools import browser_session_cloud, terminal_tool_target_lifecycle
+    from browser import session_cloud as browser_session_cloud
+    from tools import terminal_tool_target_lifecycle
 
     runtime = SimpleNamespace(cleanup_vm=Mock(), cleanup_browser=Mock())
     monkeypatch.setattr(chat_completion_helpers, "_ra", lambda: runtime)

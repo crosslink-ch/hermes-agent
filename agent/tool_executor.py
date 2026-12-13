@@ -50,9 +50,10 @@ from agent.tool_dispatch_helpers import (
     _NEVER_PARALLEL_TOOLS, _is_destructive_command, _append_subdir_hint_to_multimodal,
     _context_pruned_argument_paths, _plan_tool_batch_segments, make_tool_result_message,
 )
-from tools.terminal_tool_lifecycle import get_active_env
-from tools.thread_context import propagate_context_to_thread
-from tools.tool_result_storage import (
+from session_rules.turns import _is_multimodal_tool_result, _multimodal_text_summary
+from terminal_backends.lifecycle import get_active_env
+from tools.context import propagate_context_to_thread
+from tools.results import (
     PERSISTED_OUTPUT_TAG,
     maybe_persist_tool_result,
     enforce_turn_budget,
@@ -86,7 +87,9 @@ def _tc_name(tool_call: Any) -> str:
     return getattr(getattr(tool_call, "function", None), "name", "") or "tool"
 
 
-from agent.tool_executor_storage import _budget_for_agent, _parse_tool_arguments, _record_persisted_path_for_stub
+from agent.tool_executor_storage import (
+    _budget_for_agent, _parse_tool_arguments, _record_persisted_path_for_stub, _persist_multimodal_text_parts,
+)
 from agent.tool_executor_targets import (
     _TARGET_RESULT_TOOLS, _active_env_for_tool_result, _ensure_file_checkpoint, _persisted_target_hint,
     _result_environment, _result_target_identity, _selected_local_target_cwd, _target_subdirectory_hints,
@@ -694,10 +697,10 @@ def _dispatch_authorized_once(
         emit_on_tool_start(agent, function_name=ref.name, function_args=ref.args, effective_task_id=ref.task_id, tool_call_id=ref.call_id, middleware_trace=ref.trace)
     from tools.context import bound_tool_progress
     from tools.connectors.data_use import collect_data_use
-    from tools.mcp_elicitation_form import bound_form_asker  # MCP elicitation asks on this turn's clarify surface
+    from tools.mcp.elicitation import bound_form_asker
     with environment_turn_usage(ref.task_id, environment_key=execution_environment_turn_key(ref.name, ref.args, task_id=ref.task_id)), \
             bound_tool_progress(agent.tool_progress_callback, ref.name, ref.call_id), collect_data_use() as data_use, \
-            bound_form_asker(getattr(agent, "clarify_callback", None)):
+            bound_form_asker(getattr(agent, "clarify_callback", None)), session_worktrees.recording_nested_calls(agent):
         try:
             return _run_with_activity_heartbeat(agent, ref.name, lambda: execute(ref.args))
         finally:
@@ -1032,7 +1035,7 @@ def _begin_tool_execution(agent, ref: _ToolCallRef, display_index: int | None) -
             command = function_args.get("command", "")
             if _is_destructive_command(command):
                 from tools.execution_targets import resolve_execution_target
-                from tools.file_tools_paths import container_backend_for_task
+                from terminal_backends.workspace_paths import container_backend_for_task
                 resolution = resolve_execution_target(function_args.get("execution_target"))
                 if resolution.backend == "local" and (
                     resolution.named or container_backend_for_task(effective_task_id or "default") is None
@@ -1056,6 +1059,14 @@ def _emit_tool_complete_and_risk(agent, ref: _ToolCallRef, result, risk_metadata
             agent.tool_progress_callback, "Tool output risk",
             "tool.output_risk", ref.name, None, None, tool_call_id=ref.call_id, risk_metadata=risk_metadata,
         )
+
+
+def _record_result_origin(agent, tool_call_id, target, scope, producing_env):
+    identities = getattr(agent, "_execution_target_by_tool_call", None)
+    if identities is None:
+        identities = {}
+        agent._execution_target_by_tool_call = identities
+    identities[tool_call_id] = (target, scope, producing_env)
 
 
 def _commit_tool_result(
@@ -1118,11 +1129,7 @@ def _commit_tool_result(
     producing_env = _active_env_for_tool_result(
         effective_task_id, function_name, function_args, function_result,
     )
-    identities = getattr(agent, "_execution_target_by_tool_call", None)
-    if identities is None:
-        identities = {}
-        agent._execution_target_by_tool_call = identities
-    identities[tool_call_id] = (target, scope, producing_env)
+    _record_result_origin(agent, tool_call_id, target, scope, producing_env)
     persisted_result = function_result
     if _is_multimodal_tool_result(persisted_result):
         persisted_result = _persist_multimodal_text_parts(
@@ -1153,7 +1160,7 @@ def _commit_tool_result(
         if _is_multimodal_tool_result(persisted_result):
             # Hint goes on the text summary part so the model still sees it; image blocks untouched.
             _append_subdir_hint_to_multimodal(persisted_result, subdir_hints)
-        else:
+        elif isinstance(persisted_result, str):
             persisted_result += subdir_hints
 
     # Multimodal dicts become an OpenAI-style content list; text-only servers get a
@@ -1190,40 +1197,6 @@ def _commit_tool_result(
     if isinstance(function_result, str) and len(function_result) >= _LARGE_TOOL_RESULT_TRIM_CHARS:
         agent._trim_after_tool_batch = True
     return persisted_result, function_result, tool_message.get("_tool_output_risk")
-
-
-def _persist_multimodal_text_parts(
-    result: dict, tool_name: str, tool_call_id: str, env, budget: BudgetConfig,
-    *, allow_host_without_env: bool = True,
-) -> dict:
-    """Spill oversized TEXT parts of a multimodal envelope through the same persistence policy as
-    string results (#95429). A ``browser_exec`` call that captured a screenshot bakes its full
-    stdout into the envelope's text part, which used to bypass ``maybe_persist_tool_result``
-    entirely and ride every later request inline. Image parts are left untouched (their size is
-    governed by the vision embed budget); a fresh dict is returned so history is never mutated."""
-    parts = result.get("content") or []
-    bounded_parts, first_replacement, spilled = [], None, 0
-    for part in parts:
-        text = part.get("text") if isinstance(part, dict) and part.get("type") == "text" else None
-        if isinstance(text, str):
-            # One spill file per part: a second oversized part under the same id would overwrite the first's file.
-            part_id = tool_call_id if not spilled else f"{tool_call_id}_part{spilled}"
-            replaced = maybe_persist_tool_result(content=text, tool_name=tool_name, tool_use_id=part_id,
-                                                 env=env, config=budget, allow_host_without_env=allow_host_without_env)
-            if replaced != text:
-                part = {**part, "text": replaced}
-                first_replacement = first_replacement or replaced
-                spilled += 1
-        bounded_parts.append(part)
-    if first_replacement is None:
-        return result
-    bounded = {**result, "content": bounded_parts}
-    summary = bounded.get("text_summary")
-    # The summary is a subset of the (already spilled) part text: reuse that bounded reference instead
-    # of a second persist under the same id, which would overwrite the spill file with the summary.
-    if isinstance(summary, str) and len(summary) > budget.resolve_threshold(tool_name):
-        bounded["text_summary"] = first_replacement
-    return bounded
 
 
 def _finalize_tool_batch(agent, messages: list, effective_task_id: str, num_tools: int, budget: BudgetConfig) -> None:

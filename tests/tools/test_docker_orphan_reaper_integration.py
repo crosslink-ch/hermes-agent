@@ -62,7 +62,7 @@ def test_named_targets_use_longest_docker_lifetime(monkeypatch):
     )
 
     with patch(
-        "tools.environments.docker.reap_orphan_containers",
+        "terminal_backends.docker.reap_orphan_containers",
         lambda **kwargs: captured_args.update(kwargs) or 0,
     ):
         terminal_tool._maybe_reap_docker_orphans({

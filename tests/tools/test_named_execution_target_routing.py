@@ -7,10 +7,10 @@ import time
 
 import pytest
 import subprocess
-from tools import terminal_tool_lifecycle as terminal_lifecycle
+from terminal_backends import lifecycle as terminal_lifecycle
 from tools import terminal_tool_target_lifecycle as target_lifecycle
 from tools import file_tools_read_tracking as read_tracking
-from tools import approval_context
+from approval import context as approval_context
 
 from tests.tools.named_target_fixtures import _named_config
 
@@ -461,6 +461,9 @@ def test_legacy_ssh_search_preserves_relative_path(monkeypatch, isolated_target_
     captured = {}
 
     class FakeOps:
+        def hidden_match_counts(self, *args):
+            return None
+
         def search(self, **kwargs):
             captured.update(kwargs)
             return SearchResult(matches=[], total_count=0)
@@ -857,7 +860,7 @@ def test_per_turn_cleanup_preserves_only_persistent_named_siblings(
     assert file_mod._file_ops_cache[key_a] is persistent_ops
     assert key_b not in file_mod._file_ops_cache
 
-    from tools.process_registry import process_registry
+    from terminal_backends.process_registry import process_registry
 
     active_env = FakeEnv(False)
     terminal_mod._active_environments[key_b] = active_env
@@ -935,8 +938,8 @@ def test_local_persistent_config_marks_environment(
             self.timeout = timeout
             self._persistent = persistent
 
-    import tools.terminal_tool_backends as backends
-    from tools.terminal_tool_lifecycle import _environment_is_persistent
+    from terminal_backends import backends
+    from terminal_backends.lifecycle import _environment_is_persistent
 
     monkeypatch.setattr(backends, "_LocalEnvironment", FakeLocal)
     env = backends._create_environment(
@@ -948,7 +951,7 @@ def test_local_persistent_config_marks_environment(
 
 
 def test_process_metadata_survives_status_list_and_checkpoint(monkeypatch, tmp_path):
-    import tools.process_registry as process_mod
+    import terminal_backends.process_registry as process_mod
 
     checkpoint = tmp_path / "processes.json"
     monkeypatch.setattr(process_mod, "_checkpoint_path", lambda: checkpoint)
@@ -1022,7 +1025,7 @@ def test_tool_output_persistence_uses_the_result_target(monkeypatch):
         "session", "terminal", {}, scoped_result,
     ) is scoped_env
 
-    from tools.process_registry import process_registry
+    from terminal_backends.process_registry import process_registry
 
     producing_env = object()
     monkeypatch.setattr(
@@ -1188,7 +1191,7 @@ def test_subdirectory_hints_reject_repointed_runtime_scope(
 def test_targetless_intervening_tool_resets_all_target_read_trackers(
     monkeypatch, isolated_target_state,
 ):
-    import model_tools
+    from tools import calls as model_tools
     import tools.execution_targets as targets_mod
 
     _, file_mod = isolated_target_state
@@ -1537,7 +1540,7 @@ def test_local_background_process_keeps_producing_target_generation(
 ):
     import agent.tool_executor as executor
     import tools.execution_targets as targets_mod
-    from tools.process_registry import ProcessSession, process_registry
+    from terminal_backends.process_registry import ProcessSession, process_registry
 
     terminal_mod, _ = isolated_target_state
     alpha = tmp_path / "alpha"

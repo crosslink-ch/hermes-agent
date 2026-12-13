@@ -6,11 +6,13 @@ connector batches). The three Tool Search bridge tools are caught here by name. 
 ``tools.arg_coercion``: the inline executors import it without loading the tools.
 """
 
+from tools import execution_targets
+from tools import terminal_tool as _tt
 import importlib
 import json
 import logging
 import time
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 from contextvars import ContextVar
 from dataclasses import asdict
 from typing import Any, Optional
@@ -73,6 +75,10 @@ _LEGACY_TOOL_ALIASES: dict[str, str] = {
 
 
 _READ_SEARCH_TOOLS = {"read_file", "search_files"}
+_TARGET_SELECTOR_TOOLS = {
+    "terminal", "read_file", "write_file", "patch", "search_files", "execute_code",
+}
+_TARGET_RESULT_TOOLS = _TARGET_SELECTOR_TOOLS | {"process_manage"}
 
 
 def _tool_result_observer_fields(tool_name: str, result: Any) -> tuple[str, Optional[str], Optional[str]]:
@@ -267,7 +273,11 @@ def _pre_dispatch_guards(function_name: str, function_args: dict[str, Any], skip
                 function_name, function_args, middleware_trace=list(middleware_trace), **ids.hook_kwargs(),
             )
             if modified_args is not None:
-                function_args = modified_args
+                try:
+                    execution_targets.validate_execution_target_args(function_name, modified_args)
+                except execution_targets.ExecutionTargetError as exc:
+                    return function_args, (tool_error(str(exc)), "execution_target_validation", str(exc))
+                function_args = dict(modified_args)
         except Exception as _hook_err:
             logger.debug("pre_tool_call hook error: %s", _hook_err)
         if block_message is not None:
@@ -312,6 +322,7 @@ def _execute_tool(function_name: str, function_args: dict[str, Any], original_ar
                   validate_deferred_after_revival: bool = False) -> Any:
     """Run the registry handler (through tool-execution middleware unless skipped)
     with the approval observability context bound for the duration."""
+    authorized = dict(function_args)
     dispatch_kwargs: dict[str, Any] = {
         "task_id": ids.task_id, "session_id": ids.session_id, "conversation_id": ids.conversation_id}
     if function_name == "execute_code":
@@ -348,6 +359,16 @@ def _execute_tool(function_name: str, function_args: dict[str, Any], original_ar
             if probe_err := ts.validate_deferred_call_args(function_name, next_args):
                 return probe_err
             next_args = coerce_tool_args(function_name, next_args)
+        execution_targets.validate_execution_target_dispatch_args(function_name, authorized, next_args)
+        if function_name in _TARGET_RESULT_TOOLS:
+            with _tt.environment_turn_usage(
+                ids.task_id or "default",
+                environment_key=_tt.execution_environment_turn_key(
+                    function_name, next_args, task_id=ids.task_id or "default"
+                ),
+            ):
+                return device_dispatch(function_name, next_args, dispatch_kwargs, ids.tool_call_id,
+                                       lambda args, kwargs: registry.dispatch(function_name, args, **kwargs))
         # ``device="user"`` runs the same handler on the user's computer (tools/user_device).
         return device_dispatch(function_name, next_args, dispatch_kwargs, ids.tool_call_id,
                                lambda args, kwargs: registry.dispatch(function_name, args, **kwargs))
@@ -465,7 +486,15 @@ def handle_function_call(
     if not skip_tool_request_middleware:
         function_args, original_args, trace = _apply_request_middleware(function_name, function_args, ids, trace)
 
+    target_config_stack = ExitStack()
+    if function_name in _TARGET_RESULT_TOOLS:
+        target_config_stack.enter_context(execution_targets.frozen_execution_target_config())
+
     try:
+        try:
+            execution_targets.validate_execution_target_args(function_name, function_args)
+        except execution_targets.ExecutionTargetError as exc:
+            return tool_error(str(exc))
         if function_name in _AGENT_LOOP_TOOLS:
             return tool_error(f"{function_name} must be handled by the agent loop")
 
@@ -473,6 +502,10 @@ def handle_function_call(
         if blocked is not None:
             result, error_type, error_message = blocked
             return _emit(result, status="blocked", error_type=error_type, error_message=error_message)
+        try:
+            execution_targets.validate_execution_target_args(function_name, function_args)
+        except execution_targets.ExecutionTargetError as exc:
+            return tool_error(str(exc))
         # Always emit on_tool_start here after _pre_dispatch_guards approves (including ACP edit approval);
         # outer executors skip their own emit for calls routed through handle_function_call.
         _emit_on_tool_start_hook(function_name=function_name, function_args=function_args, ids=ids,
@@ -504,3 +537,5 @@ def handle_function_call(
         logger.exception(error_msg)
         return _emit(tool_error(_sanitize_tool_error(error_msg)), duration_ms=_elapsed_ms(start),
                      status="error", error_type=error_type_name(e), error_message=str(e))
+    finally:
+        target_config_stack.close()
