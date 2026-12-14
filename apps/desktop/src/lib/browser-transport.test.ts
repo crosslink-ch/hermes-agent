@@ -115,6 +115,30 @@ describe('browser transport typed errors', () => {
     expect((cancelErr as { name?: string }).name).toBe('AbortError')
   })
 
+  it('requests same-origin sign-in when a gated socket ticket is redirected by an SSO proxy', async () => {
+    const listener = vi.fn((event: Event) => event.preventDefault())
+    window.addEventListener('hermes:browser-reauth-required', listener)
+    const fetchMock = vi.fn().mockResolvedValue({
+      type: 'opaqueredirect',
+      status: 0,
+      ok: false,
+      text: async () => ''
+    })
+    vi.stubGlobal('fetch', fetchMock)
+
+    try {
+      const auth = { ...gatedBootstrap, basePath: '/agent' }
+      const req = { method: 'POST', path: '/api/webapp/socket-ticket?socket=gateway' }
+      const error = await browserApi(auth, req).catch(e => e)
+      expect(error).toBeInstanceOf(BrowserReauthRequiredError)
+      expect(fetchMock.mock.calls[0][1].redirect).toBe('manual')
+      expect(listener).toHaveBeenCalledTimes(1)
+      expect((listener.mock.calls[0][0] as CustomEvent).detail.loginUrl).toBe(`${window.location.origin}/agent/`)
+    } finally {
+      window.removeEventListener('hermes:browser-reauth-required', listener)
+    }
+  })
+
   it('suppresses login redirect when caller aborts before response handling finishes', async () => {
     const caller = new AbortController()
     const reauthListener = vi.fn((event: Event) => event.preventDefault())

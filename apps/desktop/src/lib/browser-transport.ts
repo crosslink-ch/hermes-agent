@@ -298,6 +298,12 @@ export function websocketUrl(
 }
 
 function reauthError(bootstrap: BrowserBootstrap, response: Response, text: string): BrowserReauthRequiredError | null {
+  // Only the gated gateway ticket uses manual redirects. An outer SSO proxy can expire
+  // before Hermes does. Re-enter through our own app root, never a redirect target.
+  if (bootstrap.authRequired && response.type === 'opaqueredirect') {
+    return new BrowserReauthRequiredError('session_expired: Sign in again', endpointUrl('/', bootstrap.basePath).href)
+  }
+
   if (!bootstrap.authRequired || response.status !== 401) {
     return null
   }
@@ -381,6 +387,10 @@ async function performAuthenticatedFetch(
   }
 
   const url = endpointUrl(request.path, bootstrap.basePath, request.profile)
+  // Following an SSO redirect inside fetch turns an expired session into a CORS network
+  // error and leaves the tab retrying forever. A gateway ticket never redirects on success.
+  const gatewayTicket =
+    bootstrap.authRequired && request.method === 'POST' && request.path === '/api/webapp/socket-ticket?socket=gateway'
 
   if (request.signal?.aborted) {
     throw abortReason(request.signal)
@@ -399,6 +409,7 @@ async function performAuthenticatedFetch(
       credentials: 'same-origin',
       headers,
       method: request.method || 'GET',
+      ...(gatewayTicket ? { redirect: 'manual' as const } : {}),
       signal: abort.signal
     })
 
