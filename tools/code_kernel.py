@@ -17,6 +17,8 @@ Also hosts what ``tools.code_kernel_remote`` shares: owner resolution, registry,
 
 from __future__ import annotations
 
+from tools import code_execution_rpc as code_rpc
+from tools import code_execution_tool
 import atexit
 import glob
 import json
@@ -128,6 +130,8 @@ def run_cell(request, execution_count):
     # the last cell, so a fix that "still fails" is not mistaken for a wrong fix.
     stale_modules = _scan_edited_modules(True)
     try:
+        if request.get("cwd"):
+            os.chdir(request["cwd"])
         with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
             exec(compile(request["code"], "<cell>", "exec"), GLOBALS)
     except SystemExit as exc:
@@ -331,7 +335,11 @@ class CellAuthority:
                 identity["turn_id"] = self.turn_id
             if self.conversation_id is not None:
                 identity["conversation_id"] = self.conversation_id
-            return dispatch_sandbox_call(tool_name, tool_args, self.task_id, **identity)
+            target, scope, config = code_rpc._inherited_rpc_authority(None, None, None)
+            bound_args = code_execution_tool._inherit_execution_target(tool_name, tool_args, target, scope)
+            return code_execution_tool._dispatch_rpc_tool(
+                lambda name, args, task_id: dispatch_sandbox_call(name, args, task_id, **identity),
+                tool_name, bound_args, self.task_id, config)
         finally:
             if previous is not None:
                 try:

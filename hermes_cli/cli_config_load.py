@@ -142,8 +142,12 @@ def _mirror_config_to_env(config, user, file_has_terminal_config):
     """Project config values into the env vars the tool modules read. *config* is the merged view,
     *user* the user + managed layer (presence-sensitive reads)."""
     from cli import _AUXILIARY_TASK_ENV, _CWD_PLACEHOLDERS, _TERMINAL_ENV_MAPPINGS
+    from hermes_cli.config import effective_terminal_config
     terminal = config["terminal"]
     user_terminal = user.get("terminal") if isinstance(user.get("terminal"), dict) else {}
+    if terminal.get("targets"):
+        terminal = effective_terminal_config(terminal)
+        user_terminal = effective_terminal_config(user_terminal)
     terminal_config = {k: terminal[k] for k in (*_TERMINAL_DEFAULTS_BRIDGED, *user_terminal) if k in terminal}
 
     # "backend" (documented) and legacy "env_type" are both accepted; "backend" wins.
@@ -222,6 +226,9 @@ def load_cli_config() -> dict[str, Any]:
     _apply_cli_defaults(config, user)
     # Only a terminal section in a file this run reads may overwrite TERMINAL_* values already set
     # (TERMINAL_CWD follows its own rule in _mirror_config_to_env).
+    if os.environ.get("_HERMES_GATEWAY") != "1":
+        from tools.execution_targets import set_execution_target_config_source
+        set_execution_target_config_source(config)
     _mirror_config_to_env(config, user, not user_config_ignored() and "terminal" in read_raw_config_readonly())
     return config
 

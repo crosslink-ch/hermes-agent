@@ -15,7 +15,14 @@ Primary files:
 - `tools/calls.py`
 - `tools/toolsets.py`
 - `tools/terminal_tool.py`
+- `tools/terminal_tool_session.py` — profile/target-scoped cwd, overrides and child aliases
+- `terminal_backends/process_registry_session.py` — background-process records and synchronized output buffers
 - `terminal_backends/*`
+
+The terminal facade retains shared caches and the public entry points. Session and lifecycle
+siblings late-bind those caches and constructor seams rather than copying mutable state.
+Approval fallback text lives in `gateway/run_approval_render.py`; authorization remains in
+the approval and gateway dispatch owners, not the renderer.
 
 ## Tool registration model
 

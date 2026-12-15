@@ -11,6 +11,9 @@ Leaves read facade-owned state (``_lock``, queues, denial breaker) back through 
 call time; sibling-defined names are imported from their defining module.
 """
 
+from agent import redact
+from approval import smart as smart_approval
+from tools import execution_targets
 from dataclasses import dataclass
 import hashlib
 import importlib
@@ -1067,9 +1070,40 @@ _ACTION_GATE = _GateSpec(
 )
 
 
+def _target_smart_verdict(command, description, pattern_key, pattern_keys,
+                          session_key, execution_target, execution_backend):
+    """Run the fork's smart gate with target metadata in its single observer pair."""
+    try:
+        payload = {
+            "command": redact.redact_sensitive_text(command, force=True),
+            "description": redact.redact_sensitive_text(description, force=True),
+            "pattern_key": pattern_key, "pattern_keys": list(pattern_keys),
+            "session_key": session_key, "surface": "smart",
+            "target": execution_target, "backend": execution_backend,
+        }
+    except Exception as exc:
+        # Exception messages can contain the very command redaction failed to
+        # scrub. Preserve diagnostic frames, never the raw exception payload.
+        logger.error("Approval observer redaction failed", exc_info=(
+            RuntimeError, RuntimeError("redaction failure; details suppressed"),
+            exc.__traceback__,
+        ))
+        payload = None  # No unredacted hook payload on redaction failure.
+    if payload is not None:
+        approval_context._fire_approval_hook("pre_approval_request", **payload)
+    verdict = smart_approval._smart_approve(command, description)
+    if payload is not None and verdict in {"approve", "deny"}:
+        approval_context._fire_approval_hook(
+            "post_approval_response", **payload,
+            choice=f"smart_{verdict}", decided_by="aux_llm",
+        )
+    return verdict
+
+
 def _smart_gate(spec: _GateSpec, command: str, description: str, pattern_key: str,
                 pattern_keys: list[str], session_key: str, *,
-                human_present: bool) -> tuple[dict | None, bool]:
+                human_present: bool, execution_target: str = "",
+                 execution_backend: str = "") -> tuple[dict | None, bool]:
     """Guardian-LLM step -> ``(result, smart_denied_for_owner)``: a result ends the gate;
     ``smart_denied_for_owner`` means an interactive owner may still override the DENY for this
     one operation (once/deny only, nothing persists).
@@ -1079,7 +1113,12 @@ def _smart_gate(spec: _GateSpec, command: str, description: str, pattern_key: st
     counts toward the denial breaker even when an owner may override it. ESCALATE follows the
     normal, potentially persistent manual behavior.
     """
-    verdict = _smart_verdict(command, description, pattern_key, pattern_keys, session_key)
+    verdict = (
+        _target_smart_verdict(command, description, pattern_key, pattern_keys,
+                              session_key, execution_target, execution_backend)
+        if execution_target and execution_target != "default" else
+        _smart_verdict(command, description, pattern_key, pattern_keys, session_key)
+    )
     if verdict == "approve":
         _reset_denials(session_key)
         logger.debug(spec.smart_log.format(command=command[:60], description=description, session_key=session_key))
@@ -1116,7 +1155,8 @@ def _human_decision(spec: _GateSpec, *, description: str, pattern_key: str, **as
 def _ask_human(spec: _GateSpec, *, command: str, description: str,
                pattern_key: str, pattern_keys: list[str],
                session_key: str, approval_callback, is_cli: bool, is_gateway: bool,
-               is_ask: bool, smart: bool = False, pending_body=None) -> dict:
+               is_ask: bool, smart: bool = False, pending_body=None,
+               execution_target: str = "", execution_backend: str = "") -> dict:
     """Ask a human (after the optional guardian-LLM step) and turn the answer into the gate result.
 
     ``pattern_keys`` are what :func:`_persist_choice` stores on session/always; a smart-DENY
@@ -1133,7 +1173,8 @@ def _ask_human(spec: _GateSpec, *, command: str, description: str,
     manual_only = not SMART_MANUAL_ONLY_DESCRIPTIONS.isdisjoint(pattern_keys)
     if smart and not manual_only:
         result, smart_denied = _smart_gate(spec, command, description, pattern_key, pattern_keys,
-                                           session_key, human_present=is_cli or is_gateway or is_ask)
+                                           session_key, human_present=is_cli or is_gateway or is_ask,
+                                           execution_target=execution_target, execution_backend=execution_backend)
         if result is not None:
             return result
     pending_body = pending_body() if pending_body else None
@@ -1203,6 +1244,7 @@ def _ask_human(spec: _GateSpec, *, command: str, description: str,
                 "pattern_keys": pattern_keys, "description": display_description,
                 "allow_permanent": not one_shot,
                 "allow_session": not one_shot,
+                "target": execution_target, "backend": execution_backend,
             }
             if smart_denied:
                 data["smart_denied"] = True
@@ -1250,7 +1292,8 @@ def _ask_human(spec: _GateSpec, *, command: str, description: str,
         prompt_command = redact_approval_display(command)
         prompt_description = redact_approval_display(description)
     hook_kwargs = dict(command=prompt_command, description=prompt_description, pattern_key=pattern_key,
-                       pattern_keys=list(pattern_keys), session_key=session_key, surface="cli")
+                       pattern_keys=list(pattern_keys), session_key=session_key, surface="cli",
+                       target=execution_target, backend=execution_backend)
     approval_context._fire_approval_hook("pre_approval_request", **hook_kwargs)
     choice = prompt_dangerous_approval(prompt_command, prompt_description, allow_permanent=allow_permanent,
                                        allow_session=not one_shot, smart_denied=smart_denied,
@@ -1490,6 +1533,23 @@ def request_tool_approval(tool_name: str, reason: str, *, rule_key: str = "", ap
 
 # --- Combined pre-exec guard (floors + dangerous command detection) ------------------------------------------------
 
+def _execution_scoped_pattern_key(
+    pattern_key: str, execution_target: str, named: bool,
+    execution_target_scope: str = "",
+) -> str:
+    """Scope persisted approvals to a named target without key collisions."""
+    # These sentinels never grant reusable consent; their exact values enforce human-only review.
+    if not named or pattern_key == _SCAN_INCOMPLETE_DESCRIPTION or pattern_key in SMART_MANUAL_ONLY_DESCRIPTIONS:
+        return pattern_key
+    target = str(execution_target or "")
+    if execution_target_scope:
+        return f"target:{execution_target_scope}:{pattern_key}"
+
+    profile_scope = execution_targets._active_profile_scope()
+    digest = hashlib.sha256(
+        f"{profile_scope}:{target}".encode()
+    ).hexdigest()[:16]
+    return f"target:{digest}:{pattern_key}"
 def _floor_verdict(command: str, env_type: str, has_host_access: bool) -> dict | None:
     """The final verdict no approval setting can change, or None to go on to the approval layers.
     An isolated container gets only the operator's deny rules (its isolation stands in for the
@@ -1513,22 +1573,28 @@ def check_preconfirmed_command_guards(command: str, env_type: str, has_host_acce
 
 def check_all_command_guards(command: str, env_type: str,
                              approval_callback=None,
-                             has_host_access: bool = False) -> dict:
+                             has_host_access: bool = False, execution_target: str = "default",
+                             execution_backend: Optional[str] = None,
+                             execution_target_named: bool = False,
+                             execution_target_scope: str = "") -> dict:
     """Run all pre-exec security checks and return a single approval decision. Plugins that
     want to veto or escalate a command do it from ``pre_tool_call``.
     ``has_host_access``: a Docker sandbox with bind-mounted host paths takes the normal flow."""
-    return _command_guards(command, env_type, approval_callback, has_host_access, use_prepared=True)
+    return _command_guards(command, env_type, approval_callback, has_host_access, use_prepared=True,
+                           execution_target=execution_target, execution_backend=execution_backend,
+                           execution_target_named=execution_target_named, execution_target_scope=execution_target_scope)
 
 
 def _command_guards(command: str, env_type: str, approval_callback, has_host_access: bool, *,
-                    use_prepared: bool) -> dict:
+                    use_prepared: bool, execution_target: str = "default", execution_backend: str | None = None,
+                    execution_target_named: bool = False, execution_target_scope: str = "") -> dict:
     if (floor := _floor_verdict(command, env_type, has_host_access)) is not None:
         return floor
 
     if use_prepared:
         # health: allow PLC0415 -- moved as-is from check_all_command_guards; the batch module reaches back into approval.gate
         from agent.terminal_approval_batch import consume_prepared_guard
-        prepared = consume_prepared_guard(command, env_type, has_host_access)
+        prepared = consume_prepared_guard(command, env_type, has_host_access, execution_target_scope)
         if prepared is not None:
             return prepared
 
@@ -1554,12 +1620,17 @@ def _command_guards(command: str, env_type: str, approval_callback, has_host_acc
         return _approved()
 
     session_key = get_current_session_key()
-    findings = _command_findings(command)
+    findings = [
+        (_execution_scoped_pattern_key(key, execution_target, execution_target_named, execution_target_scope), text)
+        for key, text in _command_findings(command)]
     scopes = {key: _approval_scope(session_key, key) for key, _ in findings}
     pending = _pending_findings(findings, lambda key: scopes[key] is not None)
     if pending is None:
         return _approved_with_provenance(findings, scopes)
     keys, description = pending
+    execution_backend = execution_backend or env_type
+    if execution_target_named or execution_target != "default":
+        description += f" [execution target: {execution_target!r}; backend: {execution_backend}]"
     # One combined prompt; a session/always answer persists every key in it.
     return _human_decision(
         _COMMAND_GATE, command=command, description=description,
@@ -1570,6 +1641,7 @@ def _command_guards(command: str, env_type: str, approval_callback, has_host_acc
         # hardline scan finished still reaches a human.
         is_cli=is_cli, is_gateway=is_gateway, is_ask=is_ask,
         smart=approval_mode == "smart" and not unread and _SCAN_INCOMPLETE_DESCRIPTION not in keys,
+        execution_target=execution_target, execution_backend=execution_backend,
     )
 
 
@@ -1592,7 +1664,10 @@ def _is_local_viewer_turn() -> bool:
             and _gateway_notify_cb(get_current_session_key()) is not None)
 
 
-def check_execute_code_guard(code: str, env_type: str, has_host_access: bool = False) -> dict:
+def check_execute_code_guard(code: str, env_type: str, has_host_access: bool = False,
+                             execution_target: str = "default", execution_backend: str | None = None,
+                             execution_target_named: bool = False,
+                             execution_target_scope: str = "") -> dict:
     """Approve an execute_code script before its child process is spawned.
 
     The script can call ``subprocess``/``os.system``/``ctypes`` directly, none of which pass
@@ -1605,8 +1680,13 @@ def check_execute_code_guard(code: str, env_type: str, has_host_access: bool = F
     to require approval). See #30882. When several unattended contexts are active, any
     deny blocks; an earlier approve does not waive a later one (#156677).
     """
-    pattern_key = "execute_code"
+    pattern_key = _execution_scoped_pattern_key(
+        "execute_code", execution_target, execution_target_named, execution_target_scope
+    )
+    execution_backend = execution_backend or env_type
     description = _EXECUTE_CODE_DESCRIPTION
+    if execution_target_named or execution_target != "default":
+        description += f" [execution target: {execution_target!r}; backend: {execution_backend}]"
 
     # Isolated backends already sandbox the child.
     if _should_skip_container_guards(env_type, has_host_access=has_host_access):
@@ -1662,6 +1742,7 @@ def check_execute_code_guard(code: str, env_type: str, has_host_access: bool = F
         pattern_keys=[pattern_key], session_key=session_key,
         approval_callback=approval_callback, is_cli=is_cli, is_gateway=is_gateway, is_ask=is_ask,
         smart=approval_mode == "smart",
+        execution_target=execution_target, execution_backend=execution_backend,
         pending_body=lambda: f"**Code:**\n```python\n{redact_approval_display(code)}\n```",
     )
 

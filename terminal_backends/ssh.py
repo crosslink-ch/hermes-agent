@@ -1,5 +1,6 @@
 """SSH remote execution environment with ControlMaster connection persistence."""
 
+from hermes_cli import profiles
 import contextlib
 import hashlib
 import logging
@@ -29,6 +30,12 @@ logger = logging.getLogger(__name__)
 # fail the connection outright ('getsockname failed: Not a socket'). Skip multiplexing there.
 # Skip multiplexing there; each command pays a fresh connection but the backend works. See #73927.
 _SSH_MULTIPLEX = os.name != "nt"
+
+
+def _active_profile_identity() -> str:
+    """Return the current Hermes profile without exposing it in socket paths."""
+
+    return str(profiles.get_active_profile_name() or "default")
 
 
 def _ensure_ssh_available() -> None:
@@ -109,19 +116,29 @@ class SSHEnvironment(BaseEnvironment):
 
     def __init__(self, host: str, user: str, cwd: str = "~",
                  timeout: int = 60, port: int = 22, key_path: str = "",
-                 probe_only: bool = False, sync_files: bool = True, persistent: bool = True):
+                 probe_only: bool = False, sync_files: bool = True, persistent: bool = True,
+                 runtime_scope: str = "", profile_name: str | None = None):
         from terminal_backends.config import coerce_ssh_remote_cwd
 
         # cwd may be a raw terminal.cwd naming a directory on the machine running Hermes; coercion is
         # idempotent, so callers that already coerced are unaffected.
         super().__init__(cwd=coerce_ssh_remote_cwd(cwd, "ssh"), timeout=timeout, persist_env=persistent)
         self.host, self.user, self.port, self.key_path = host, user, port, key_path
+        self.runtime_scope = str(runtime_scope or "")
+        self.profile_name = str(profile_name or _active_profile_identity())
         self.control_dir, self._owns_control_dir = _open_control_dir()
         # Short, deterministic socket name: the path must stay under macOS's 104-byte sun_path
         # limit (raw user@host:port + SSH's 16-byte suffix under a deep $TMPDIR exceeds it), and
         # stability across reconnects keeps ControlMaster reuse working. A probe gets its own
         # per-instance socket so its cleanup() can never close the agent's shared master.
-        socket_key = f"{user}@{host}:{port}"
+        normalized_key = (
+            os.path.normcase(os.path.abspath(os.path.expanduser(os.path.expandvars(key_path))))
+            if key_path else "<ssh-agent-or-default>"
+        )
+        socket_key = "\0".join((
+            str(user), str(host), str(port), normalized_key,
+            self.profile_name, self.runtime_scope,
+        ))
         if probe_only:
             socket_key = f"{socket_key}:probe:{self._session_id}"
         _socket_id = hashlib.sha256(socket_key.encode()).hexdigest()[:16]

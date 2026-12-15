@@ -239,3 +239,42 @@ class TestCommandCwdReadsTheRecord:
         assert tt.get_session_cwd("sess-a") == "/project"
         json.loads(tt.terminal_tool(command="pwd", task_id="sess-a"))
         assert fake.last_cwd_arg == "/project"
+
+
+def test_inherit_session_cwds_copies_every_named_target_scope(monkeypatch):
+    monkeypatch.setattr(
+        "tools.execution_targets._load_merged_config",
+        lambda: {
+            "terminal": {
+                "default_target": "alpha",
+                "targets": {
+                    "alpha": {"backend": "local", "cwd": "/alpha"},
+                    "beta": {"backend": "local", "cwd": "/beta"},
+                },
+            },
+        },
+    )
+    tt.record_session_cwd("parent", "/alpha/work", target="alpha")
+    tt.record_session_cwd("parent", "/beta/work", target="beta")
+
+    count = tt.inherit_session_cwds("parent", "child")
+
+    assert count == 2
+    assert tt.get_session_cwd("child", target="alpha") == "/alpha/work"
+    assert tt.get_session_cwd("child", target="beta") == "/beta/work"
+
+
+def test_identical_task_ids_do_not_share_cwd_across_hosted_sandboxes(monkeypatch):
+    from agent.runtime_scope import bind_state
+    from terminal_backends.conformance import hosted_scope_for
+    from tools import terminal_tool as terminal
+
+    monkeypatch.setattr(terminal, "_session_cwd", {})
+    monkeypatch.setattr(terminal, "_session_cwd_specs", {})
+    with bind_state(hosted_scope_for("one")):
+        terminal.record_session_cwd("task", "/home/one")
+    with bind_state(hosted_scope_for("two")):
+        assert terminal.get_session_cwd("task") is None
+        terminal.clear_session_cwd("task")
+    with bind_state(hosted_scope_for("one")):
+        assert terminal.get_session_cwd("task") == "/home/one"

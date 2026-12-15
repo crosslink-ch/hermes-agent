@@ -166,10 +166,11 @@ class TurnFacadeMixin:
                 persistence=agent_interface(self),
             )
 
+            from tools.terminal_tool import logical_environment_turn
             # Use the builder's turn label, not skill/memory write provenance. An ordinary turn
             # masks any inherited fork context, while a fork worker already owns its binding.
             with (bind_detached_fork_origin(getattr(self, "_turn_origin", None) or ""),
-                  bind_subagent_parent(self), scoped_runtime_main({}), track_in_interrupt_scope(self),
+                  logical_environment_turn(effective_task_id), bind_subagent_parent(self), scoped_runtime_main({}), track_in_interrupt_scope(self),
                   bind_session_data_use(data_use_requirement(conversation_history))):
                 try:
                     if lease is not None:

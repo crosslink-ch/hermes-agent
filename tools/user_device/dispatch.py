@@ -16,6 +16,7 @@ from typing import Any, Callable
 
 from terminal_backends.process_registry import process_registry
 from tools.context import is_interrupted
+from tools.execution_targets import device_execution_scope
 from tools.patch_parser import PatchShape, patch_shape
 from tools.registry import tool_error
 from tools.terminal_tool import record_session_cwd, register_task_env_overrides, resolve_task_overrides
@@ -133,6 +134,13 @@ def device_dispatch(name: str, args: Any, kwargs: dict, tool_call_id, call: Call
         return call(args, kwargs)
     if device != "user":
         return tool_error(f"device must be \"agent\" or \"user\", not {device!r}.")
+    if args.get("execution_target") is not None:
+        return tool_error("A user-device call cannot select an execution target.")
+    with device_execution_scope():
+        return _dispatch_to_device(name, args, kwargs, tool_call_id, call)
+
+
+def _dispatch_to_device(name, args, kwargs, tool_call_id, call):
     task_id = kwargs.get("task_id")
     route = route_for_task(task_id)
     if route is None or name not in device_tool_names(route.descriptor):

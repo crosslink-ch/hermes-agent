@@ -18,12 +18,13 @@ of this task wrote without such a baseline, for the refusal wording) and
 container is hard-capped (``_cap_read_tracker_data``) so long sessions stay small.
 """
 
+
 import contextlib
 import contextvars
 import hashlib
 import logging
 import os
-from typing import Any
+from typing import Any, Hashable
 import stat
 import threading
 import time
@@ -83,7 +84,7 @@ _NOT_FOUND_CAP = 500
 _NOT_FOUND_TTL_SECONDS = 60.0  # a path that didn't exist may be created soon
 
 
-def _task_data(task_id: str) -> dict:
+def _task_data(task_id: Hashable) -> dict:
     """Get-or-create the tracker entry for *task_id*, back-filling missing containers
     (search_tool / tests create partial entries). Lock must be held."""
     task_data = _read_tracker.setdefault(task_id, {
@@ -95,7 +96,7 @@ def _task_data(task_id: str) -> dict:
     return task_data
 
 
-def _record_patch_failure(task_id: str, resolved_path: str) -> int:
+def _record_patch_failure(task_id: Hashable, resolved_path: str) -> int:
     """Increment and return the consecutive-failure count for this path."""
     with _patch_failure_lock:
         task_failures = _patch_failure_tracker.setdefault(task_id, {})
@@ -106,7 +107,7 @@ def _record_patch_failure(task_id: str, resolved_path: str) -> int:
         return task_failures[resolved_path]
 
 
-def _reset_patch_failures(task_id: str, resolved_paths: list) -> None:
+def _reset_patch_failures(task_id: Hashable, resolved_paths: list) -> None:
     """Clear consecutive-failure counts for the given paths."""
     if not resolved_paths:
         return
@@ -142,7 +143,7 @@ def _resolved_or_none(filepath: str, task_id: str) -> str | None:
         return None
 
 
-def _pop_not_found(op: str, resolved_str: str, task_id: str) -> None:
+def _pop_not_found(op: str, resolved_str: str, task_id: Hashable) -> None:
     """Drop the negative-cache entry for *(op, resolved_str)*. Lock must be held."""
     task_data = _read_tracker.get(task_id)
     nf = task_data.get("not_found") if task_data else None
@@ -150,7 +151,8 @@ def _pop_not_found(op: str, resolved_str: str, task_id: str) -> None:
         nf.pop((op, resolved_str), None)
 
 
-def _check_not_found_cache(op: str, resolved_str: str, task_id: str) -> str | None:
+def _check_not_found_cache(op: str, resolved_str: str, task_id: Hashable, *,
+                           check_host_filesystem: bool = True) -> str | None:
     """Return cached not-found JSON for *(op, resolved_str)* if still fresh.
 
     *op* is "read" or "search" (different error JSON shapes). Evicted by TTL,
@@ -168,15 +170,16 @@ def _check_not_found_cache(op: str, resolved_str: str, task_id: str) -> str | No
     # "check → create → read" is common, so never serve a stale miss for a path
     # that now exists. The stat runs OUTSIDE the tracker lock: a hung stat on a
     # dead network mount must not stall every task. A sandbox path cannot be
-    # checked here, so its miss is never served from the cache.
-    if not _on_host(resolved_str) or os.path.exists(resolved_str):
+    # checked here, so its miss is never served from the cache; a named remote
+    # target's path is not on this host either, so no host stat is consulted for it.
+    if not _on_host(resolved_str) or (check_host_filesystem and os.path.exists(resolved_str)):
         with _read_tracker_lock:
             _pop_not_found(op, resolved_str, task_id)
         return None
     return cached_json
 
 
-def _record_not_found(op: str, resolved_str: str, task_id: str, error_json: str) -> None:
+def _record_not_found(op: str, resolved_str: str, task_id: Hashable, error_json: str) -> None:
     """Cache a not-found error so the next *op* call for *resolved_str* skips I/O."""
     with _read_tracker_lock:
         task_data = _task_data(task_id)
@@ -204,7 +207,7 @@ def is_programmatic_read() -> bool:
     return _programmatic_read.get()
 
 
-def _dedup_lookup(task_id: str, dedup_key: tuple) -> tuple[dict, object, bool]:
+def _dedup_lookup(task_id: Hashable, dedup_key: tuple) -> tuple[dict, object, bool]:
     """``(task_data, cached_version, stub_eligible)`` for a read. Eligible means the model was
     already served this region since the last compaction boundary (the summary may have dropped
     exact bytes, so the first read after one serves content); never for a programmatic read."""
@@ -238,6 +241,24 @@ def _bump_consecutive(task_data: dict, key: tuple) -> int:
     return task_data["consecutive"]
 
 
+def _trackers_for_logical_task(task_id: str) -> list[dict]:
+    """Current profile's default and named-target trackers for one session.
+
+    The dispatcher calls these hooks with the raw session id even when file
+    reads were keyed by a multiplex-profile and execution target. Never reset
+    another profile's similarly named session.
+    Call with ``_read_tracker_lock`` held.
+    """
+    keys = {task_id}
+    profile = execution_targets._active_profile_scope()
+    if profile:
+        keys.add(f"profile-{profile}:{task_id}")
+    return [
+        data for key, data in _read_tracker.items()
+        if (key[0] if isinstance(key, tuple) and key else key) in keys
+    ]
+
+
 def reset_file_dedup(task_id: str | None = None):
     """Advance the read-dedup generation after context compression (one task, or all
     when ``task_id`` is None). The per-key ``dedup`` metadata map is PRESERVED so unchanged
@@ -250,10 +271,7 @@ def reset_file_dedup(task_id: str | None = None):
     whose file changed underneath is dropped
     (the stat runs outside the lock so a hung mount cannot stall other tasks)."""
     with _read_tracker_lock:
-        if task_id:
-            targets = [_read_tracker[task_id]] if _read_tracker.get(task_id) else []
-        else:
-            targets = list(_read_tracker.values())
+        targets = _trackers_for_logical_task(task_id) if task_id else list(_read_tracker.values())
         for task_data in targets:
             if "dedup_hits" in task_data:
                 task_data["dedup_hits"].clear()
@@ -277,8 +295,8 @@ def notify_other_tool_call(task_id: str = "default"):
     have created a previously-missing path (or flipped its permissions).
     """
     with _read_tracker_lock:
-        task_data = _read_tracker.get(task_id)
-        if task_data:
+        # A targetless tool can affect any selected target in this profile.
+        for task_data in _trackers_for_logical_task(task_id):
             task_data["last_key"] = None
             task_data["consecutive"] = 0
             for key in ("dedup_hits", "not_found"):
@@ -366,7 +384,7 @@ def _file_version(resolved: str) -> tuple | None:
         return None
 
 
-def _mark_full_write_baseline(resolved: str, task_id: str, expected_sha256: str | None = None) -> None:
+def _mark_full_write_baseline(resolved: str, task_id: Hashable, expected_sha256: str | None = None) -> None:
     """Record that *task_id* saw the whole current content of *resolved* (full
     unredacted read_file, or its own successful write_file), so a later
     write_file may replace the file. Acquires the lock itself."""
@@ -380,14 +398,14 @@ def _mark_full_write_baseline(resolved: str, task_id: str, expected_sha256: str 
         _cap_read_tracker_data(task_data)
 
 
-def _has_full_write_baseline(resolved: str, task_id: str) -> bool:
+def _has_full_write_baseline(resolved: str, task_id: Hashable) -> bool:
     with _read_tracker_lock:
         task_data = _read_tracker.get(task_id) or {}
         baseline = task_data.get("full_write_baselines", {}).get(str(resolved))
     return baseline is not None and _file_version(resolved) == baseline
 
 
-def _known_full_content_sha256(resolved_paths, task_id: str) -> dict:
+def _known_full_content_sha256(resolved_paths, task_id: Hashable) -> dict:
     """``{resolved: sha256 hex}`` for each path whose recorded full-write baseline still
     matches the bytes on disk. Call under the per-path locks, before a patch reads."""
     with _read_tracker_lock:
@@ -400,7 +418,7 @@ def _known_full_content_sha256(resolved_paths, task_id: str) -> dict:
     return known
 
 
-def _carry_full_write_baselines(task_id: str, known: dict, writes, path_to_resolved: dict) -> None:
+def _carry_full_write_baselines(task_id: Hashable, known: dict, writes, path_to_resolved: dict) -> None:
     """After this task's own successful patch: keep the whole-file baseline of each written
     path when the task knew the exact bytes the patch read (``known``, from
     ``_known_full_content_sha256``) or the patch created the file (read sha ``""``). Then
@@ -431,7 +449,7 @@ def _carry_full_write_baselines(task_id: str, known: dict, writes, path_to_resol
             _cap_read_tracker_data(task_data)
 
 
-def _is_own_blind_patch(resolved: str, task_id: str) -> bool:
+def _is_own_blind_patch(resolved: str, task_id: Hashable) -> bool:
     """True when the bytes on disk are exactly what this task's own patch wrote without a
     full-content baseline (a blind patch, or one after a partial view)."""
     with _read_tracker_lock:
@@ -518,3 +536,7 @@ def _mark_verification_stale(task_id: str, resolved_paths: list[str],
         mark_workspace_edited(session_id=session_id or task_id, cwd=cwd, paths=paths)
     except Exception:
         logger.debug("verification stale marker failed", exc_info=True)
+
+
+# These collaborators also import this module; resolve their attributes only at call time.
+from tools import execution_targets
