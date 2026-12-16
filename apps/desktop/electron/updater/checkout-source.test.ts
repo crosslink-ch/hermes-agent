@@ -293,10 +293,6 @@ sys.path.append(${JSON.stringify(repository)})
 assert not os.environ.get('HERMES_RUNTIME_DIR')
 import urllib.request
 from urllib.parse import urlsplit
-# This fixture publishes Nous channels through a local Git mirror. Explicitly select
-# their authority: Crosslink production sources are branch-only, even with release tags.
-from hermes_cli import source_releases
-source_releases.OFFICIAL_REPOSITORY = 'NousResearch/hermes-agent'
 # source_check.py runs this on import, and is imported twice (the CLI entry, then the module
 # source_releases reads GitHub through): install the redirect once, or the second copy wraps the
 # first and sees the already-rewritten loopback URL.
@@ -323,6 +319,11 @@ def install():
 if not getattr(urllib.request, '_hermes_loopback', False):
     urllib.request._hermes_loopback = True
     install()
+# Import only after loopback is installed: release_channels binds build_opener at import.
+# This fixture publishes Nous channels through a local Git mirror. Explicitly select
+# their authority: Crosslink production sources are branch-only, even with release tags.
+from hermes_cli import source_releases
+source_releases.OFFICIAL_REPOSITORY = 'NousResearch/hermes-agent'
 `
     )
     vi.stubEnv('HERMES_MANAGED', '')
@@ -421,6 +422,10 @@ if not getattr(urllib.request, '_hermes_loopback', False):
       await setChannel(channel)
       const sha: string = commits[channel === 'stable' ? 1 : 2]
       const checked: unknown = await strategy.check()
+      if (channel === 'canary') {
+        expect(requests).toContain('/releases/channels/canary.json')
+        expect(requests).toContain(`/${manifestKey(channel)}`)
+      }
       expect(checked, JSON.stringify({ checked, requests })).toMatchObject({
         supported: true,
         channel,
