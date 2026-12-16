@@ -72,7 +72,8 @@ async def test_optins_are_literal_profile_booleans_not_truthiness(raw, monkeypat
 
 @pytest.mark.asyncio
 async def test_simultaneous_profile_turns_do_not_share_secret_callbacks(tmp_path, monkeypatch):
-    from agent.secret_scope import is_multiplex_active, set_multiplex_active, load_env_file
+    from hermes_cli.profile_env import load_env_file
+    from agent.secret_scope import is_multiplex_active, set_multiplex_active
     from gateway.run import _profile_runtime_scope
     from hermes_cli.config import atomic_config_write
     from tools import skills_tool

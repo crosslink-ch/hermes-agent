@@ -387,7 +387,8 @@ class MSGraphWebhookAdapter(BasePlatformAdapter):
             from gateway.session_runtime_workers import tracked_write
             return await tracked_write(authority, admit,
                 then=partial(authority._admitted, ref, event), ordered=True,
-                after=partial(authority._schedule_admitted, ref))
+                after=partial(authority._schedule_admitted, ref),
+                refused=partial(authority._wake_full_fifo, ref))
 
     def public_http_routes(self) -> list[dict]:
         return [loopback_route("msgraph-webhook", path=self._webhook_path, port=self._port)]

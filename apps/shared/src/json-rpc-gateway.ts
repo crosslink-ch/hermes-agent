@@ -51,6 +51,7 @@ export interface GatewayClientOptions {
   onSocketClose?: (event: SocketCloseInfo) => boolean | void
   /** Fetch `session.events.since` after a reconnect (default). Off for notification-only feeds whose peer never answers RPCs. */
   replay?: boolean
+  replySurface?: JsonRpcRequestChannelOptions['replySurface']
   requestIdPrefix?: string
   requestTimeoutMs?: number
   /**
@@ -297,6 +298,7 @@ export class JsonRpcGatewayClient {
       notConnectedErrorMessage: options.notConnectedErrorMessage ?? 'gateway not connected',
       onSocketClose: options.onSocketClose ?? (() => false),
       replay: options.replay ?? true,
+      replySurface: options.replySurface ?? null,
       requestIdPrefix: options.requestIdPrefix ?? 'r',
       onRequestHandlerError: options.onRequestHandlerError,
       onUncorrelatedError: options.onUncorrelatedError,
@@ -307,6 +309,7 @@ export class JsonRpcGatewayClient {
     }
     this.channel = new JsonRpcRequestChannel({
       clientIdentity: () => this.clientIdentity(),
+      replySurface: this.options.replySurface,
       createRequestId: this.options.createRequestId,
       desktopLocal: () => this.isDesktopLocal(),
       heartbeatDeadlineMs: this.options.heartbeatDeadlineMs,
@@ -358,6 +361,11 @@ export class JsonRpcGatewayClient {
   /** The connected backend keeps `client.activity` reports (`client.capabilities`); send none otherwise. */
   get clientActivity(): boolean {
     return this.channel.clientActivity
+  }
+
+  /** The connected backend keeps a connection-level presence record (`client_activity_connection`). */
+  get clientActivityConnection(): boolean {
+    return this.channel.clientActivityConnection
   }
 
   /** The connected backend supports cursor-paged `projects.tree` / `projects.project_sessions` (`client.capabilities`). */

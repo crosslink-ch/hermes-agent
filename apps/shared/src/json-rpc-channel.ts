@@ -191,6 +191,8 @@ export interface JsonRpcRequestChannelOptions {
    * A self-declared label for attribution only. A host that names none (the default) sends nothing.
    */
   clientIdentity?: () => CanonicalClientIdentity | null | Promise<CanonicalClientIdentity | null>
+  /** How this client renders a reply. Independent of the connection's attribution label. */
+  replySurface?: 'desktop' | 'tui' | null
   /**
    * Read after each generation's capabilities answer, and again on `redeclareDevice()`: the user's
    * own computer this client lets a backend on ANOTHER machine act on (`client.capabilities`
@@ -301,16 +303,22 @@ export class JsonRpcRequestChannel {
   private stallProbeTimer: ReturnType<typeof setTimeout> | null = null
   /** The bound generation's backend counts `decline` as one client abstaining (see `ServerRequest.decline`). */
   private backendCountsDeclines = false
+  private backendReplySurface = false
   /** The bound generation's canonical owner admits `clarify_batch` on `prompt.submit` (`client.capabilities`). */
   private backendClarifyBatch = false
   /** The generation the client label was announced on: once per connection, not per `gateway.ready`. */
   private announcedTo: JsonRpcTransport | null = null
   /** The bound generation's backend keeps `client.activity` reports (`client.capabilities`). */
   private backendClientActivity = false
+  /** The bound generation's backend keeps a connection-level presence record (`client_activity_connection`). */
+  private backendClientActivityConnection = false
   /** The bound generation's backend supports cursor-paged project trees/sessions (`client.capabilities`). */
   private backendProjectSessionsPaging = false
   /** The bound generation's backend accepts a user device declaration (`client.capabilities` `device_bridge`). */
   private backendDeviceBridge = false
+  /** ...and reads its per-agent `off_profiles` (`device_bridge_profiles`); an older one refuses the key. */
+  private backendDeviceProfiles = false
+  private backendDeviceConnections = false
   /** The generation a device is declared on (null: none, or withdrawn). */
   private deviceDeclaredTo: JsonRpcTransport | null = null
   /** Declarations go out in order, so a quick Off → On never lands as On → Off. */
@@ -346,6 +354,7 @@ export class JsonRpcRequestChannel {
   constructor(options: JsonRpcRequestChannelOptions = {}) {
     this.options = {
       clientIdentity: options.clientIdentity ?? (() => null),
+      replySurface: options.replySurface ?? null,
       createRequestId: options.createRequestId ?? ((nextId: number) => `${options.requestIdPrefix ?? 'r'}${nextId}`),
       desktopLocal: options.desktopLocal ?? (() => false),
       heartbeatDeadlineMs: options.heartbeatDeadlineMs ?? DEFAULT_HEARTBEAT_DEADLINE_MS,
@@ -379,6 +388,12 @@ export class JsonRpcRequestChannel {
     return this.backendClientActivity
   }
 
+  /** Whether the bound generation's backend reads `sessions: []` with `can_alert: true` as presence at
+   *  this computer; an older one reads it as a withdrawal, so a client sends it only when this is true. */
+  get clientActivityConnection(): boolean {
+    return this.backendClientActivityConnection
+  }
+
   /** Whether the bound generation's backend supports cursor-paged `projects.tree` / `projects.project_sessions`. */
   get projectSessionsPaging(): boolean {
     return this.backendProjectSessionsPaging
@@ -408,10 +423,14 @@ export class JsonRpcRequestChannel {
     this.transport = transport
     this.lastLivenessAt = Date.now()
     this.backendCountsDeclines = false
+    this.backendReplySurface = false
     this.backendClarifyBatch = false
     this.backendClientActivity = false
+    this.backendClientActivityConnection = false
     this.backendProjectSessionsPaging = false
     this.backendDeviceBridge = false
+    this.backendDeviceProfiles = false
+    this.backendDeviceConnections = false
     this.capabilitiesReady = null
 
     // First on the socket, before the owner's own requests: the backend reads frames in order, and its
@@ -428,8 +447,11 @@ export class JsonRpcRequestChannel {
     this.transport = null
     // Nothing is known about the next backend until its own `client.capabilities` answer.
     this.backendClientActivity = false
+    this.backendClientActivityConnection = false
     this.backendProjectSessionsPaging = false
     this.backendDeviceBridge = false
+    this.backendDeviceProfiles = false
+    this.backendDeviceConnections = false
     this.capabilitiesReady = null
     this.rejectAllPending(error)
   }
@@ -437,6 +459,18 @@ export class JsonRpcRequestChannel {
   /** True while `transport` is the bound generation (owners gate stale socket callbacks on this). */
   owns(transport: JsonRpcTransport): boolean {
     return this.transport === transport
+  }
+
+  private submissionParams(method: string, params: Record<string, unknown>): Record<string, unknown> {
+    // Older gateways reject unknown surface values. Never replace an explicit HUD or voice turn.
+    if (method !== 'prompt.submit' && method !== 'prompt.replace_queued') {
+      return params
+    }
+    if (!this.backendReplySurface || !this.options.replySurface || params.surface != null) {
+      return params
+    }
+
+    return { ...params, surface: this.options.replySurface }
   }
 
   request<T>(
@@ -510,7 +544,7 @@ export class JsonRpcRequestChannel {
       this.pending.set(id, pending)
 
       try {
-        transport.send(JSON.stringify({ jsonrpc: '2.0', id, method, params }))
+        transport.send(JSON.stringify({ jsonrpc: '2.0', id, method, params: this.submissionParams(method, params) }))
       } catch (error) {
         this.clearPending(id)
         detachAbort()
@@ -749,6 +783,7 @@ export class JsonRpcRequestChannel {
    * `onUnsupported`. Either way the client label follows in a call of its own.
    */
   private handshake(ready: GatewayEvent<'gateway.ready'>): void {
+    this.backendReplySurface = ready.payload?.reply_surface === true
     const transport = this.transport
     const hello = this.options.helloHandshake
 
@@ -806,8 +841,11 @@ export class JsonRpcRequestChannel {
     this.backendCountsDeclines = result?.declines_not_shown === true
     this.backendClarifyBatch = result?.canonical_clarify_batch === true
     this.backendClientActivity = result?.client_activity === true
+    this.backendClientActivityConnection = result?.client_activity_connection === true
     this.backendProjectSessionsPaging = result?.project_sessions_paging === true
     this.backendDeviceBridge = result?.device_bridge === true
+    this.backendDeviceProfiles = result?.device_bridge_profiles === true
+    this.backendDeviceConnections = result?.device_bridge_connections === true
 
     if (this.backendDeviceBridge) {
       this.redeclareDevice()
@@ -836,7 +874,23 @@ export class JsonRpcRequestChannel {
     }
 
     this.deviceDeclaredTo = device ? transport : null
-    await this.request('client.capabilities', { device }).catch(() => undefined)
+    await this.request('client.capabilities', { device: this.deviceForBackend(device) }).catch(() => undefined)
+  }
+
+  /** An older backend refuses the keys it does not advertise (`off_profiles`, `connection_id`): it gets the
+   *  computer without them (the app still refuses those agents). */
+  private deviceForBackend(device: UserDeviceDeclaration | null): UserDeviceDeclaration | null {
+    if (!device || !('off_profiles' in device)) {
+      return device
+    }
+
+    const { connection_id, off_profiles, ...rest } = device
+
+    return {
+      ...rest,
+      ...(this.backendDeviceProfiles ? { off_profiles } : {}),
+      ...(this.backendDeviceConnections ? { connection_id } : {})
+    }
   }
 
   /**

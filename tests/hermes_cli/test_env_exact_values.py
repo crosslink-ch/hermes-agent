@@ -6,7 +6,8 @@ import sys
 
 import pytest
 
-from agent.secret_scope import get_secret, load_env_file, is_multiplex_active, set_multiplex_active
+from hermes_cli.profile_env import load_env_file
+from agent.secret_scope import get_secret, is_multiplex_active, set_multiplex_active
 from gateway.run import _profile_runtime_scope
 from hermes_cli.config import load_env, save_env_value_secure
 
@@ -96,3 +97,20 @@ def test_backend_migration_does_not_treat_exact_values_as_launcher_templates(tmp
     )
     # The launcher is unreadable: only a real outside dependency blocks the move.
     assert launcher_template_blocker(host, None) is None
+    host.gateway_environment = lambda: ({}, None)
+    (tmp_path / ".env").write_text('HERMES_DASHBOARD_BASIC_AUTH_PASSWORD=${LAUNCHER_ONLY}\n')
+    assert "LAUNCHER_ONLY" in launcher_template_blocker(host, None)
+
+
+def test_exact_assignments_survive_bare_keys_and_feed_live_and_scoped_expansion():
+    from hermes_cli.dotenv_parser import exact_assignment_names, outside_env_reads, parse_dotenv_text, resolve_dotenv_assignments
+
+    raw = parse_dotenv_text('A="${EXT}" # hermes:exact:v1\nA\nB=${A}\nC=${EXT}\n')
+    live = {"EXT": "live"}
+    assert exact_assignment_names(raw) == {"A"}
+    assert outside_env_reads(raw) == {"A": set(), "B": set(), "C": {"EXT"}}
+    assert resolve_dotenv_assignments(raw, {"EXT": "profile"}, live_env=live) == {
+        "A": "${EXT}", "B": "${EXT}", "C": "profile",
+    }
+    assert live == {"EXT": "live", "A": "${EXT}", "B": "${EXT}", "C": "live"}
+    assert not exact_assignment_names([*raw, ("A", "ordinary")])
