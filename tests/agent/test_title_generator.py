@@ -473,11 +473,9 @@ class TestAutoTitleSession:
         db = MagicMock()
         db.get_session_title.return_value = None
         db.get_session_title_source = None
-        # Exercise the legacy store compatibility lane explicitly. An
-        # unconstrained MagicMock manufactures a truthy ``set_auto_title``
-        # attribute even though this fixture is testing set_auto_title_if_empty.
+        # The legacy fallback now uses set_session_title when no provenance API exists.
         db.set_auto_title = None
-        db.set_auto_title_if_empty.side_effect = [ValueError("in use"), True]
+        db.set_session_title.side_effect = [ValueError("in use"), True]
         db.get_next_title_in_lineage.return_value = "Casual Greeting with Bruno #3"
         seen = []
 
@@ -490,7 +488,9 @@ class TestAutoTitleSession:
             )
 
         db.get_next_title_in_lineage.assert_called_once_with("Casual Greeting with Bruno")
-        assert db.set_auto_title_if_empty.call_args_list[-1].args == (
+        assert db.set_session_title.call_count == 2
+        assert db.set_session_title.call_args_list[0].args == ("sess-1", "Casual Greeting with Bruno")
+        assert db.set_session_title.call_args_list[-1].args == (
             "sess-1",
             "Casual Greeting with Bruno #3",
         )

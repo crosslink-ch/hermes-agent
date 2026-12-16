@@ -293,6 +293,10 @@ sys.path.append(${JSON.stringify(repository)})
 assert not os.environ.get('HERMES_RUNTIME_DIR')
 import urllib.request
 from urllib.parse import urlsplit
+# This fixture publishes Nous channels through a local Git mirror. Explicitly select
+# their authority: Crosslink production sources are branch-only, even with release tags.
+from hermes_cli import source_releases
+source_releases.OFFICIAL_REPOSITORY = 'NousResearch/hermes-agent'
 # source_check.py runs this on import, and is imported twice (the CLI entry, then the module
 # source_releases reads GitHub through): install the redirect once, or the second copy wraps the
 # first and sees the already-rewritten loopback URL.
