@@ -105,14 +105,17 @@ class TestMemoryProviderExternalPaths:
         (outside / "leak.json").unlink()
         outside.rmdir()
 
-    def test_import_restores_external_to_home_relative_location(self, tmp_path, monkeypatch, install_memory_provider):
+    @pytest.mark.parametrize("bundled_only", [False, True], ids=["installed-provider", "bundled-honcho"])
+    def test_import_restores_external_to_home_relative_location(
+            self, tmp_path, monkeypatch, install_memory_provider, bundled_only):
         """_external/ members restore to ~/<relpath>, not under HERMES_HOME,
         and credential-shaped files get 0600."""
         dst_home = tmp_path / "dst"
         dst_home.mkdir()
         hermes_home = dst_home / ".hermes"
         hermes_home.mkdir()
-        install_memory_provider(hermes_home, ".honcho")
+        if not bundled_only:
+            install_memory_provider(hermes_home, ".honcho")
 
         zip_path = tmp_path / "backup.zip"
         with zipfile.ZipFile(zip_path, "w") as zf:
@@ -284,14 +287,15 @@ class TestMemoryProviderExternalPaths:
         dst_home = tmp_path / "dst"
         hermes_home = dst_home / ".hermes"
         hermes_home.mkdir(parents=True)
+        # Cross-Link ships Honcho. This case needs a provider that is absent at import start.
         install_memory_provider(hermes_home, ".zeta-store", name="zeta")
         zip_path = tmp_path / "backup.zip"
         with zipfile.ZipFile(zip_path, "w") as zf:
-            zf.writestr("config.yaml", "memory:\n  provider: honcho\n")
-            zf.writestr("plugins/honcho/__init__.py", _provider_source(install_memory_provider, tmp_path, ".honcho"))
+            zf.writestr("config.yaml", "memory:\n  provider: newstore\n")
+            zf.writestr("plugins/newstore/__init__.py", _provider_source(install_memory_provider, tmp_path, ".newstore"))
             zf.writestr("plugins/zeta/__init__.py", _provider_source(install_memory_provider, tmp_path, ".misc"))
             zf.writestr("plugins/tools_only/__init__.py", "def register(ctx):\n    pass\n")
-            zf.writestr("_external/.honcho/config.json", "{}")
+            zf.writestr("_external/.newstore/config.json", "{}")
             zf.writestr("_external/.misc/b.json", "{}")
         monkeypatch.setenv("HERMES_HOME", str(hermes_home))
         monkeypatch.setattr(Path, "home", lambda: dst_home)
@@ -300,13 +304,13 @@ class TestMemoryProviderExternalPaths:
         assert run_import(Namespace(zipfile=str(zip_path), force=True)) == 1
 
         out = capsys.readouterr().out
-        for member in ("_external/.honcho/config.json", "_external/.misc/b.json"):
+        for member in ("_external/.newstore/config.json", "_external/.misc/b.json"):
             assert (f"{member}: left out because no memory provider installed when this import started declares "
-                    "this path; this import installed memory provider plugin 'honcho', so running the same "
+                    "this path; this import installed memory provider plugin 'newstore', so running the same "
                     "import again may restore this file") in out
         assert "tools_only" not in out and "'zeta'" not in out
         assert "running the same import again may restore 2 of them" in out
-        assert not (dst_home / ".honcho").exists()
+        assert not (dst_home / ".newstore").exists()
 
     @pytest.mark.parametrize("declared, member", [
         (".memstore", "_external/.other/peer.json"),
