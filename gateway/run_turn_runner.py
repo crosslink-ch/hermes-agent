@@ -7,7 +7,6 @@ keeps intercepting them at call time.
 
 from __future__ import annotations
 
-import inspect
 import secrets
 from typing import Callable
 
@@ -1755,11 +1754,4 @@ def _callable_accepts_keyword(callback: Callable[..., Any], keyword: str) -> boo
     inspect their signatures before adding a keyword so an adapter with the
     historical ``send_exec_approval`` signature keeps working unchanged.
     """
-    try:
-        parameters = inspect.signature(callback).parameters
-    except (TypeError, ValueError):
-        return False
-    return keyword in parameters or any(
-        parameter.kind is inspect.Parameter.VAR_KEYWORD
-        for parameter in parameters.values()
-    )
+    return BasePlatformAdapter._accepts_kwarg(callback, keyword, var_kw=True, unknown=False)

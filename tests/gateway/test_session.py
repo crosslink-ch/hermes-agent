@@ -1,6 +1,5 @@
 """Tests for gateway session management."""
 import json
-import threading
 import logging
 import threading
 import time

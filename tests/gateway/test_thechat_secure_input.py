@@ -226,4 +226,3 @@ async def test_real_loopback_health_and_signed_http_lane(monkeypatch):
         finally:
             await adapter.disconnect()
         assert adapter._secure_input.closed and not adapter._secure_input_supported
-

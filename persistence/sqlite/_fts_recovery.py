@@ -124,4 +124,3 @@ def _recover_stale_fts_locked(holder: StoreHolder, cursor: sqlite3.Cursor, *, le
         "restored sync triggers."
     )
     return True
-

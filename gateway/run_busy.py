@@ -204,7 +204,7 @@ class GatewayBusySessionMixin:
         return None
 
     def _defer_past_failed_settlement(
-        self, result: Any, adapter: Any, source: SessionSource, session_key: str,
+        self: GatewayRunner, result: Any, adapter: Any, source: SessionSource, session_key: str,
         pending_event: Optional[MessageEvent],
     ) -> bool:
         """Leave the post-turn drain until the failed turn is settled when settlement rewrites what the
