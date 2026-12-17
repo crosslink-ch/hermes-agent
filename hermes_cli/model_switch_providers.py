@@ -577,7 +577,11 @@ def _norm_url(url: Any) -> str:
 
 
 def _entry_base_url(entry: dict, keys: tuple = ("base_url", "url", "api")) -> str:
-    return next((entry.get(key, "") for key in keys if entry.get(key, "")), "")
+    for key in keys:
+        value = entry.get(key)
+        if isinstance(value, str) and value.strip():
+            return value.strip()
+    return ""
 
 
 def _entry_api_mode(entry: dict) -> str | None:
@@ -1016,8 +1020,11 @@ def _lap_user_provider_rows(b: _PickerBuild, user_providers: dict) -> None:
     for ep_name, ep_cfg in user_providers.items():
         if not isinstance(ep_cfg, dict) or not is_provider_enabled(ep_cfg) or ep_name.lower() in b.seen_slugs:
             continue
-        display_name = coerce_provider_id(ep_cfg.get("name")) or ep_name
         api_url = _entry_base_url(ep_cfg, ("base_url", "api", "url"))
+        # Built-in rows already absorbed their overlays. Tuning alone is not a custom endpoint.
+        if not api_url:
+            continue
+        display_name = coerce_provider_id(ep_cfg.get("name")) or ep_name
         inline_api_key, key_env, cred_identity = _entry_credentials(ep_cfg, "key_env", "api_key_env")
         headers = _extra_headers_from_config(ep_cfg)
         group_key = (_norm_url(api_url), cred_identity, _entry_api_mode(ep_cfg), tuple(sorted(headers.items())))
@@ -1030,7 +1037,7 @@ def _lap_user_provider_rows(b: _PickerBuild, user_providers: dict) -> None:
                 "has_explicit_models": False,
                 "api_key": inline_api_key or _scoped_key_env(key_env),
                 "headers": headers, "api_mode": ep_cfg.get("api_mode"),
-                "discovery_allowed": bool(api_url) and _discover_flag(ep_cfg), "raw_names": [], "aliases": set()}
+                "discovery_allowed": _discover_flag(ep_cfg), "raw_names": [], "aliases": set()}
         grp = ep_groups[group_key]
         # ``default_model`` is the legacy key; ``model`` matches custom_providers.
         _absorb_entry_models(grp, ep_cfg, ep_cfg.get("default_model", "") or ep_cfg.get("model", ""))

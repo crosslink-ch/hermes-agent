@@ -202,6 +202,30 @@ def test_cloud_stream_budget_preserves_explicit_deadlines(
     assert call._stream_stale_timeout == expected
 
 
+@pytest.mark.parametrize("provider", ["custom", "custom:relay"])
+def test_named_route_stale_deadlines_survive_local_defaults_and_run_budget(monkeypatch, tmp_path, provider):
+    from agent.chat_completion_helpers import _StreamingCall
+
+    agent = _make_agent(tmp_path, monkeypatch, """\
+providers:
+  other: {base_url: 'http://127.0.0.1:8080/v1', stale_timeout_seconds: 35}
+  relay:
+    name: Local relay
+    base_url: http://127.0.0.1:8080/
+    stale_timeout_seconds: 700
+    models:
+      vendor/slow: {stale_timeout_seconds: 18000}
+  custom: {stale_timeout_seconds: 90}
+""", provider=provider, base_url="http://127.0.0.1:8080", model="vendor/slow", run_budget_seconds=120)
+    agent._run_budget_started_at = time.time()
+    for model, expected in [("vendor/slow", 18000), ("slow", 700)]:
+        agent.model = model
+        payload = {"model": model}
+        stream = _StreamingCall(agent, payload, None)
+        stream._resolve_stale_timeout()
+        assert (agent._compute_non_stream_stale_timeout(payload), stream._stream_stale_timeout) == (expected, expected)
+
+
 def test_local_stream_patience_is_independent_of_run_budget(monkeypatch, tmp_path):
     """A short remaining run budget does not shorten local model prefill grace."""
     from agent import chat_completion_helpers as helpers
