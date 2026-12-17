@@ -864,6 +864,8 @@ class TestEnvironmentHints:
                 "cwd": "/srv/project",
                 "ssh_host": "devbox.example.com",
                 "ssh_user": "agent",
+                # Named SSH targets resolve with file sync off unless they opt in.
+                "ssh_sync_files": False,
             },
             "devbox",
         )

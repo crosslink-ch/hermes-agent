@@ -7,6 +7,7 @@ from contextvars import Context
 
 import pytest
 
+from terminal_backends.backends import _ssh_config_from_config
 from tools.execution_targets import (
     ExecutionTargetError,
     list_execution_targets,
@@ -38,6 +39,33 @@ def test_legacy_omitted_and_default_select_the_flat_environment():
     assert omitted.backend == explicit.backend == "ssh"
     assert omitted.named is explicit.named is False
     assert omitted.config["ssh_host"] == "host"
+    assert _ssh_config_from_config(omitted.config)["sync_files"] is True
+
+
+@pytest.mark.parametrize(("flat", "entry", "expected"), [
+    ({}, {}, False),
+    ({"ssh_sync_files": True}, {}, False),
+    ({}, {"ssh_sync_files": True}, True),
+    ({"ssh_sync_files": True}, {"ssh_sync_files": False}, False),
+])
+def test_named_ssh_sync_requires_target_opt_in(flat, entry, expected):
+    config = _root({
+        **flat, "default_target": "box",
+        "targets": {"box": {"backend": "ssh", "ssh_host": "h", "ssh_user": "u", **entry}},
+    })
+    selected = resolve_execution_target(config=config)
+    assert selected.named
+    assert _ssh_config_from_config(selected.config)["sync_files"] is expected
+
+
+@pytest.mark.parametrize(("target", "error"), [
+    ({"backend": "ssh", "ssh_host": "h", "ssh_user": "u", "ssh_sync_files": "true"}, "expected boolean"),
+    ({"backend": "local", "ssh_sync_files": True}, "does not apply"),
+])
+def test_ssh_sync_requires_a_boolean_on_ssh_only(target, error):
+    config = _root({"default_target": "box", "targets": {"box": target}})
+    with pytest.raises(ExecutionTargetError, match=f"ssh_sync_files.*{error}"):
+        resolve_execution_target(config=config)
 
 
 def test_execution_routing_accepts_only_execution_target():

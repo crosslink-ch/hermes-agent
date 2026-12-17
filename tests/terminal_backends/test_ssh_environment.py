@@ -1,6 +1,7 @@
 """Tests for the SSH remote execution environment backend."""
 
 import json
+import logging
 import os
 import shlex
 import subprocess
@@ -252,7 +253,7 @@ class TestSSHPreflight:
 
         monkeypatch.setattr(ssh_env.SSHEnvironment, "_establish_connection", _fake_establish)
         monkeypatch.setattr(ssh_env.SSHEnvironment, "_detect_remote_home", lambda self: "/home/alice")
-        monkeypatch.setattr(ssh_env.SSHEnvironment, "_ensure_remote_dirs", lambda self: None)
+        monkeypatch.setattr(ssh_env.SSHEnvironment, "_ensure_remote_dirs", lambda self: True)
         monkeypatch.setattr(ssh_env.SSHEnvironment, "init_session", lambda self: None)
         monkeypatch.setattr(ssh_env, "FileSyncManager", lambda **kw: type("M", (), {"sync": lambda self, **k: None})())
 
@@ -286,6 +287,42 @@ class TestSSHPreflight:
 
         assert env._sync_manager is None
         env._before_execute()
+        env.cleanup()
+
+
+@pytest.mark.platforms("posix")
+@pytest.mark.parametrize("marker", ["state.db", "config.yaml", None])
+def test_ssh_sync_protects_live_remote_home(monkeypatch, tmp_path, caplog, marker):
+    # Run the real remote setup commands against a private home, not an SSH server.
+    home = tmp_path / "remote user's home"
+    remote = home / ".hermes"
+    remote.mkdir(parents=True)
+    if marker:
+        (remote / marker).write_text("private sentinel")
+
+    def run_remote(self, remote_cmd, timeout):
+        return subprocess.run(["sh", "-c", remote_cmd], env={"HOME": str(home)},
+                              capture_output=True, text=True, timeout=timeout, check=False)
+
+    factory = MagicMock()
+    monkeypatch.setattr(ssh_env, "_ensure_ssh_available", lambda: None)
+    monkeypatch.setattr(SSHEnvironment, "_run_ssh", run_remote)
+    monkeypatch.setattr(SSHEnvironment, "init_session", lambda self: None)
+    monkeypatch.setattr(ssh_env, "FileSyncManager", factory)
+    with caplog.at_level(logging.WARNING, logger=ssh_env.__name__):
+        env = SSHEnvironment(host="fixture.invalid", user="alice", sync_files=True)
+        env.cleanup()
+
+    if marker:
+        factory.assert_not_called()
+        assert list(remote.iterdir()) == [remote / marker]
+        warnings = [r.message for r in caplog.records if r.name == ssh_env.__name__ and r.levelno == logging.WARNING]
+        assert len(warnings) == 1 and "alice@fixture.invalid" in warnings[0]
+        assert "private sentinel" not in caplog.text
+    else:
+        assert (remote / "skills").is_dir()
+        factory.return_value.sync.assert_called_once_with(force=True)
+        factory.return_value.sync_back.assert_called_once_with()
 
 
 @pytest.fixture
@@ -465,7 +502,7 @@ def test_control_socket_identity_includes_key_scope_and_profile(monkeypatch, tmp
     monkeypatch.setattr(ssh_env, "_ensure_ssh_available", lambda: None)
     monkeypatch.setattr(ssh_env.SSHEnvironment, "_establish_connection", lambda self: None)
     monkeypatch.setattr(ssh_env.SSHEnvironment, "_detect_remote_home", lambda self: "/home/u")
-    monkeypatch.setattr(ssh_env.SSHEnvironment, "_ensure_remote_dirs", lambda self: None)
+    monkeypatch.setattr(ssh_env.SSHEnvironment, "_ensure_remote_dirs", lambda self: True)
     monkeypatch.setattr(ssh_env.SSHEnvironment, "init_session", lambda self: None)
     monkeypatch.setattr(
         ssh_env,
@@ -521,7 +558,7 @@ def test_cleanup_of_one_scoped_ssh_socket_does_not_terminate_sibling(
     monkeypatch.setattr(ssh_env, "_ensure_ssh_available", lambda: None)
     monkeypatch.setattr(ssh_env.SSHEnvironment, "_establish_connection", lambda self: None)
     monkeypatch.setattr(ssh_env.SSHEnvironment, "_detect_remote_home", lambda self: "/home/u")
-    monkeypatch.setattr(ssh_env.SSHEnvironment, "_ensure_remote_dirs", lambda self: None)
+    monkeypatch.setattr(ssh_env.SSHEnvironment, "_ensure_remote_dirs", lambda self: True)
     monkeypatch.setattr(ssh_env.SSHEnvironment, "init_session", lambda self: None)
     monkeypatch.setattr(
         ssh_env.subprocess,

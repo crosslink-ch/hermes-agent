@@ -156,8 +156,7 @@ class SSHEnvironment(BaseEnvironment):
             return
         self._remote_home_detected = False
         self._remote_home = self._detect_remote_home()
-        if sync_files:
-            self._ensure_remote_dirs()
+        if sync_files and self._ensure_remote_dirs():
             self._sync_manager = FileSyncManager(
                 get_files_fn=lambda: iter_sync_files(f"{self._remote_home}/.hermes"),
                 upload_fn=self._scp_upload, delete_fn=self._ssh_delete,
@@ -241,11 +240,20 @@ class SSHEnvironment(BaseEnvironment):
                 return result.stdout.strip()
         return "/root" if self.user == "root" else f"/home/{self.user}"
 
-    def _ensure_remote_dirs(self) -> None:
-        """Create base ~/.hermes directory tree on remote in one SSH call."""
+    def _ensure_remote_dirs(self) -> bool:
+        """Prepare a sync destination only if it isn't a live Hermes home."""
         base = f"{self._remote_home}/.hermes"
-        self._run_ssh(quoted_mkdir_command([base, f"{base}/skills", f"{base}/credentials", f"{base}/cache"]),
-                      timeout=10)
+        root = shlex.quote(base)
+        mkdir = quoted_mkdir_command([base, f"{base}/skills", f"{base}/credentials", f"{base}/cache"])
+        # Check before mkdir in the same round trip. Sync itself never writes these markers.
+        result = self._run_ssh(
+            f"if [ -e {root}/state.db ] || [ -e {root}/config.yaml ]; then exit 42; fi; {mkdir}",
+            timeout=10)
+        if result.returncode:
+            reason = "live Hermes home detected" if result.returncode == 42 else "remote directory setup failed"
+            logger.warning("SSH: skipping file sync for %s@%s: %s", self.user, self.host, reason)
+            return False
+        return True
 
     def _scp_upload(self, host_path: str, remote_path: str) -> None:
         """Upload a single file via scp over ControlMaster."""

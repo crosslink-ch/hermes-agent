@@ -523,6 +523,9 @@ def _frozen_target_config(resolution):
     # Keep inherited defaults inherited; making them explicit entry fields
     # would reject e.g. modal_mode on a local/SSH target.
     targets = {resolution.target: {"backend": resolution.backend}}
+    # A target-only opt-in would be lost (and change the approved scope) if flattened.
+    if "ssh_sync_files" in target:
+        targets[resolution.target]["ssh_sync_files"] = target.pop("ssh_sync_files")
     default = resolution.target
     if not resolution.is_default:
         # Preserve is_default=False in the resolver's spec fingerprint. The

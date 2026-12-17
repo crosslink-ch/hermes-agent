@@ -332,7 +332,7 @@ For cloud sandboxes such as Modal, Daytona, Vercel Sandbox, and Sprites, `contai
 
 ### Named Execution Targets
 
-A single Hermes process can route terminal, file, and Python execution calls to several configured environments. Recognized backend settings under `terminal` are inherited by every target, and target entries can override backend-scoped values such as `backend`, `cwd`, `timeout`, image/resource fields, Docker options, and SSH connection fields. Keep process-wide policy such as shell initialization, environment-passthrough, approval, and code-execution settings at the top level: arbitrary nested keys are not automatically target-aware.
+A single Hermes process can route terminal, file, and Python execution calls to several configured environments. Except for `ssh_sync_files`, recognized backend settings under `terminal` are inherited by every target, and target entries can override backend-scoped values such as `backend`, `cwd`, `timeout`, image/resource fields, Docker options, and SSH connection fields. Keep process-wide policy such as shell initialization, environment-passthrough, approval, and code-execution settings at the top level: arbitrary nested keys are not automatically target-aware.
 
 ```yaml
 terminal:
@@ -347,10 +347,15 @@ terminal:
       backend: ssh
       ssh_host: devbox.example.com
       ssh_user: bruno
+      ssh_sync_files: false  # Default for named SSH targets
       cwd: /home/bruno/project
 ```
 
 When `targets` is non-empty, a tool call with no selector uses `default_target`. The default must name an entry; invalid defaults and unknown explicit names fail with an error listing the available names. Target names are arbitrary non-empty strings.
+
+**SSH file sync is off by default for named targets**, including runtime registrations and the named `default` created when the registry is activated. A flat `terminal.ssh_sync_files` value cannot opt them in. Set `ssh_sync_files: true` on an individual SSH target only when its remote login is a dedicated sandbox. The legacy single SSH backend (no named targets) still defaults to syncing.
+
+Sync uploads the controller's skills, cache files (including delegation results), and declared credential files to the remote user's `~/.hermes`. On cleanup, remote edits and new files under synced directories can flow back to the controller; credential files are upload-only. This can mix private data between agents. Even with sync enabled, Hermes skips both directions and logs a warning if the remote `~/.hermes` already contains `state.db` or `config.yaml`. Normal terminal and file operations still work without sync.
 
 The tools use fixed string parameters so changing config does not change the model tool schema:
 

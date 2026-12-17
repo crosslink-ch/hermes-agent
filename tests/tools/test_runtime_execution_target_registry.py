@@ -75,6 +75,22 @@ def registry_home(monkeypatch, tmp_path):
         invalidate_runtime_registry_cache()
 
 
+def test_runtime_ssh_and_activated_default_do_not_inherit_flat_sync(registry_home):
+    from terminal_backends.backends import _ssh_config_from_config
+
+    set_execution_target_config_source({"terminal": {
+        "backend": "ssh", "ssh_host": "legacy", "ssh_user": "dev", "ssh_sync_files": True,
+    }})
+    update_provider_fragment(
+        "provider-a", lambda _snapshot, _current: {"box": _record("/workspace", backend="ssh")},
+        activate_legacy=True,
+    )
+    for name in ("box", "default"):
+        selected = resolve_execution_target(name)
+        assert selected.named and selected.backend == "ssh"
+        assert _ssh_config_from_config(selected.config)["sync_files"] is False
+
+
 def test_new_target_resolves_and_executes_without_process_restart(
     registry_home,
     tmp_path,

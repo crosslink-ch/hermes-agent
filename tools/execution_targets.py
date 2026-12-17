@@ -123,7 +123,7 @@ _TARGET_BACKEND_SETTINGS = {
     "local": frozenset({"local_persistent"}),
     "ssh": frozenset({
         "ssh_host", "ssh_user", "ssh_port", "ssh_key",
-        "ssh_persistent", "persistent_shell",
+        "ssh_persistent", "persistent_shell", "ssh_sync_files",
     }),
     "docker": _TARGET_CONTAINER_SETTINGS | frozenset({
         "docker_image", "docker_forward_env", "docker_env",
@@ -141,7 +141,7 @@ _TARGET_ENTRY_SETTINGS = frozenset().union(
     _TARGET_COMMON_SETTINGS, *_TARGET_BACKEND_SETTINGS.values()
 )
 _TARGET_BOOLEAN_SETTINGS = frozenset({
-    "container_persistent", "local_persistent", "ssh_persistent",
+    "container_persistent", "local_persistent", "ssh_persistent", "ssh_sync_files",
     "persistent_shell", "docker_mount_cwd_to_workspace", "docker_network",
     "docker_run_as_host_user", "docker_persist_across_processes",
     "docker_orphan_reaper",
@@ -522,9 +522,10 @@ def _validate_cpu(value, invalid):
 
 def _validate_setting_value(key, value, invalid):
     if key in _TARGET_BOOLEAN_SETTINGS:
-        if not isinstance(value, bool) and str(value).strip().lower() not in {
-            "true", "false", "1", "0", "yes", "no",
-        }:
+        # File transfer requires an actual boolean, not a truthy string.
+        if not isinstance(value, bool) and (
+            key == "ssh_sync_files" or str(value).strip().lower() not in {"true", "false", "1", "0", "yes", "no"}
+        ):
             invalid("boolean")
     elif key in _TARGET_LIST_SETTINGS:
         if not isinstance(value, list) or any(not isinstance(item, str) for item in value):
@@ -709,7 +710,8 @@ def synthesize_legacy_default_target(
         )
     allowed = _TARGET_COMMON_SETTINGS | _TARGET_BACKEND_SETTINGS[backend]
     target_config: dict[str, Any] = {"backend": backend}
-    for key in allowed - {"backend"}:
+    # Activating the registry must not turn legacy defaults into a target opt-in.
+    for key in allowed - {"backend", "ssh_sync_files"}:
         if key in effective:
             target_config[key] = deepcopy(effective[key])
         elif (
@@ -828,7 +830,7 @@ def resolve_execution_target(
     merged = {
         key: value
         for key, value in terminal.items()
-        if key not in {"targets", "default_target"}
+        if key not in {"targets", "default_target", "ssh_sync_files"}
     }
     merged.update(dict(raw_targets[selected]))
     backend_setting = (
@@ -850,6 +852,9 @@ def resolve_execution_target(
             f"Execution target {selected!r} has unknown backend {backend!r}. "
             f"Available backends: {available_backends}."
         )
+    if backend == "ssh":
+        # A named login can belong to another agent, not a disposable sandbox.
+        merged.setdefault("ssh_sync_files", False)
     _validate_named_target_entry(
         selected, raw_targets[selected], merged, backend,
     )

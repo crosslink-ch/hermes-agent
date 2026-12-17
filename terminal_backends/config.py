@@ -523,6 +523,7 @@ def resolve_env_config(_tt, terminal_config: Optional[dict[str, Any]] = None) ->
         "ssh_user": str(_get("ssh_user", "TERMINAL_SSH_USER", "")),
         "ssh_port": _coerce(_get("ssh_port", "TERMINAL_SSH_PORT", 22), int, "integer", "ssh_port"),
         "ssh_key": str(_get("ssh_key", "TERMINAL_SSH_KEY", "")),
+        "ssh_sync_files": (terminal_config or {}).get("ssh_sync_files", True),
         # Persistent shell: SSH defaults to the config-level persistent_shell
         # setting (true by default for non-local backends); local defaults on.
         # Per-backend env vars override if explicitly set.
