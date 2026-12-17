@@ -16,6 +16,25 @@ def _write_config(tmp_path, body: str) -> None:
 
 
 
+def test_named_route_falls_back_to_generic_metadata_without_affecting_builtins(monkeypatch, tmp_path):
+    from hermes_cli.timeouts import get_provider_stale_timeout
+
+    monkeypatch.setenv("HERMES_HOME", str(tmp_path))
+    _write_config(tmp_path, """\
+        providers:
+          relay: {base_url: 'https://example.org', stale_timeout_seconds: 45}
+          shared: {base_url: 'https://example.org/v1'}
+          custom:
+            stale_timeout_seconds: 60
+            models:
+              slow: {stale_timeout_seconds: 900}
+        """)
+    assert get_provider_stale_timeout("custom:shared", "slow") == 900
+    assert get_provider_stale_timeout("custom:shared", "other") == 60
+    assert get_provider_stale_timeout("custom", "slow", base_url="https://example.org/v1") == 900
+    assert get_provider_stale_timeout("openai", "slow", base_url="https://example.org") is None
+
+
 def test_anthropic_adapter_honors_timeout_kwarg():
     """build_anthropic_client(timeout=X) overrides the default read timeout."""
     pytest = __import__("pytest")

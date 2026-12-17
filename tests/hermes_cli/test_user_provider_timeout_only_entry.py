@@ -7,7 +7,22 @@ bedrock_converse transport) instead of resolving to an empty ``openai_chat``/``a
 routes Bedrock through the generic custom-endpoint ``/models`` probe.
 """
 
+from hermes_cli.model_switch import list_authenticated_providers
 from hermes_cli.providers import resolve_provider_full, resolve_user_provider
+
+
+def test_picker_skips_endpointless_metadata_without_hiding_real_routes():
+    rows = list_authenticated_providers(
+        current_provider="custom:relay", for_picker=True, probe_custom_providers=False,
+        user_providers={
+            "custom": {"models": {"slow": {"stale_timeout_seconds": 600}, "removed": {}}},
+            "metadata": {"base_url": "  ", "models": ["phantom"]},
+            "relay": {"url": "http://localhost:8080", "models": ["slow"]},
+        },
+    )
+    by_slug = {row["slug"]: row["models"] for row in rows}
+    assert "custom" not in by_slug and "metadata" not in by_slug
+    assert by_slug["relay"] == ["slow"]
 
 
 def test_timeout_only_entry_does_not_resolve_as_a_custom_provider():

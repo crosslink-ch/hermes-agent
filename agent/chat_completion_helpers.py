@@ -616,8 +616,8 @@ def _stream_env_stale_base() -> tuple[float, bool]:
 
 def _stream_stale_timeout_is_explicit(agent) -> bool:
     """A per-provider ``stale_timeout_seconds`` or HERMES_STREAM_STALE_TIMEOUT is set, whatever its value."""
-    return get_provider_stale_timeout(agent.provider, agent.model) is not None or _stream_env_stale_base()[1]
-
+    return (get_provider_stale_timeout(agent.provider, agent.model, base_url=agent.base_url) is not None
+            or _stream_env_stale_base()[1])
 
 def _local_stream_stale_timeout_default() -> float:
     """Local-provider stale ceiling: ``agent.local_stream_stale_timeout`` (900s) or
@@ -680,7 +680,7 @@ def _cloud_stale_timeout_for(agent, api_kwargs: dict) -> float:
     wins over every implicit floor — the context-size tier as well as the reasoning-model
     floor — so it can SHORTEN patience for a hung stream (#115024). Only the 180s default
     is scaled and floored."""
-    explicit = get_provider_stale_timeout(agent.provider, agent.model)
+    explicit = get_provider_stale_timeout(agent.provider, agent.model, base_url=getattr(agent, "base_url", None))
     if explicit is not None:
         return explicit
     base, explicit_env = _stream_env_stale_base()
