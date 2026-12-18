@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# health: allow FILE_LINES -- scoped sudo callback and native sudo refusal before background dispatch
 """Terminal tool: run shell commands in the configured backend.
 
 Backends (``TERMINAL_ENV``): local (default), docker, modal (direct or
@@ -21,8 +22,7 @@ import/patch target): ``terminal_tool_config`` (TERMINAL_* reads, ``_quiet``),
 
 import json
 import logging
-from terminal_backends.sudo import scoped_sudo_callback
-from terminal_backends.sudo import NativeSudoRefused, prepare_native_sudo
+from terminal_backends.sudo import NativeSudoRefused, prepare_native_sudo, scoped_sudo_callback
 import os
 import time
 import threading

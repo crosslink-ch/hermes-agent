@@ -16,6 +16,20 @@ from gateway.platforms.event import MessageEvent
 from gateway.session import SessionSource
 logger = logging.getLogger("gateway.run")
 
+
+async def publish_typed_clarify_resolution(adapter, chat_id: str, resolution: dict[str, str]) -> None:
+    """Retire TheChat's prompt when its answer came as text rather than a button tap."""
+    if not resolution or not callable(getattr(type(adapter), "send_clarify_resolution", None)):
+        return
+    try:
+        await adapter.send_clarify_resolution(
+            chat_id=chat_id, session_key=resolution["session_key"],
+            request_id=resolution["request_id"], response=resolution["response"],
+        )
+    except Exception:
+        logger.debug("Failed to publish typed clarify resolution", exc_info=True)
+
+
 class GatewayTheChatMixin:
     """Apply trusted platform branch intents and publish scoped titles."""
 

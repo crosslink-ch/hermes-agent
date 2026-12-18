@@ -1,3 +1,4 @@
+# health: allow FILE_LINES -- TheChat branch and typed clarify hooks plus audio-file classification inside the inbound pipeline
 """Inbound message pipeline (_handle_message, text/media preparation, durable-turn markers, plugin injection) for GatewayRunner.
 
 Split out of ``gateway/run.py``; bound onto ``GatewayRunner`` via the MRO.
@@ -31,6 +32,7 @@ from gateway.run_inbound_moa import GatewayInboundMoaMixin
 from gateway.run_inbound_native_media import GatewayInboundNativeMediaMixin, consume_native_media
 from gateway.run_inbound_transcription import GatewayInboundTranscriptionMixin
 from gateway.run_plugin_injection import GatewayPluginInjectionMixin
+from gateway.run_thechat import publish_typed_clarify_resolution
 from gateway.run_turn_setup_guard import cancel_preagent_setup, pending_setup_busy_notice
 from gateway.run_inbound_unauthorized import (
     UnauthorizedOwnerNotifier, pairing_code_reply, pairing_profile_arg, pairing_rate_limited_reply,
@@ -430,14 +432,7 @@ class GatewayInboundMixin(
                     _clarify_adapter.resume_typing_for_chat(source.chat_id)
                 except Exception:
                     logger.debug("Failed to resume typing after clarify response", exc_info=True)
-                if _clarify_resolution and callable(getattr(type(_clarify_adapter), "send_clarify_resolution", None)):
-                    try:
-                        await _clarify_adapter.send_clarify_resolution(
-                            chat_id=source.chat_id, session_key=_clarify_resolution["session_key"],
-                            request_id=_clarify_resolution["request_id"], response=_clarify_resolution["response"],
-                        )
-                    except Exception:
-                        logger.debug("Failed to publish typed clarify resolution", exc_info=True)
+                await publish_typed_clarify_resolution(_clarify_adapter, source.chat_id, _clarify_resolution)
                 # A typed answer to a native card (numeric pick, or text after "Other") never
                 # reaches the click handler, so the card would keep its buttons forever.
                 if callable(getattr(type(_clarify_adapter), "retire_clarify_card", None)):

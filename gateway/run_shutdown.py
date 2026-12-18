@@ -1,3 +1,4 @@
+# health: allow FILE_LINES -- GatewayRunner typing, the Windows watcher import and route-manifest withdrawal on shutdown
 """Stop/drain/restart, scale-to-zero and active-work accounting methods for GatewayRunner.
 
 Split out of ``gateway/run.py``; bound onto ``GatewayRunner`` via the MRO.
