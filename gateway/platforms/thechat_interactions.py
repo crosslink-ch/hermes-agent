@@ -664,9 +664,9 @@ class TheChatInteractionsMixin:
         response = interaction["response"]
 
         if interaction["requestType"] == "approval.request":
-            from approval.gate import resolve_gateway_approval
+            from approval.gate import resolve_gateway_inbox_approval
 
-            resolved = resolve_gateway_approval(
+            resolved = resolve_gateway_inbox_approval(
                 session_key,
                 str(response),
                 request_id=request_id,

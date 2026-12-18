@@ -439,9 +439,9 @@ class BotRequestBridge:
             if choice not in pending.choices:
                 return False, "Hermes did not offer this choice."
             comment = answer.get("comment")
-            from approval.gate import resolve_gateway_approval
+            from approval.gate import resolve_gateway_inbox_approval
 
-            applied = resolve_gateway_approval(
+            applied = resolve_gateway_inbox_approval(
                 pending.session_key,
                 str(choice),
                 request_id=pending.local_id,

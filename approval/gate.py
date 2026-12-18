@@ -158,8 +158,8 @@ def resolve_gateway_approval(session_key: str, choice: str,
 
     *resolve_all* resolves every pending approval (``/approve all``); otherwise the oldest
     (FIFO) or the one matching *request_id*. An explicitly targeted request may pass earlier
-    requests only inside the same desktop preparation batch, or when a native card answers its
-    own request (``resolve_gateway_approval_card``). *reason* is the ``/deny <reason>`` free
+    requests only for a same-batch desktop decision, a native card answering its own request,
+    or a host reviewing a command its text prompt could not show in full. *reason* is the ``/deny <reason>`` free
     text relayed to the agent in the BLOCKED message. Returns the number resolved.
     """
     # Canonicalize where the answer is stored, not only in ``grant``: coalesced followers
@@ -176,13 +176,8 @@ def resolve_gateway_approval(session_key: str, choice: str,
             if entry is None:
                 return 0
             target_index = queue.index(entry)
-            if target_index and not _card_tap.get():
-                batch = entry.prepared_batch
-                # Never jump a different request or batch. Desktop batches publish
-                # all their cards before execution, but release shells in call order.
-                if batch is None or any(other.prepared_batch is not batch
-                                        for other in queue[:target_index]):
-                    return 0
+            if target_index and not _may_pass_earlier(entry, choice, queue[:target_index]):
+                return 0
             queue.pop(target_index)
             targets = [entry]
         elif resolve_all:
@@ -210,12 +205,33 @@ def resolve_gateway_approval(session_key: str, choice: str,
 _card_tap: contextvars.ContextVar[bool] = contextvars.ContextVar("approval_card_tap", default=False)
 
 
+def _may_pass_earlier(entry, choice: str, earlier: list) -> bool:
+    if _card_tap.get():
+        return True
+    # Desktop batches publish their cards together but release shells in call order.
+    if (batch := entry.prepared_batch) is not None:
+        return all(other.prepared_batch is batch for other in earlier)
+    # Only an exact, one-shot host review of a text-restricted request. Typed,
+    # card and inbox answers check the prompt restriction before reaching here.
+    return entry.text_deny_only and choice == "once"
+
+
 def _entry_for_request(session_key: str, request_id: Optional[str]):
     """The pending entry with this ``request_id`` (a fresh random id per entry, so at most one), never
     another. Caller holds ``_lock``."""
     if not request_id:
         return None
     return next((e for e in _gateway_queues.get(session_key) or [] if e.data.get("request_id") == request_id), None)
+
+
+def resolve_gateway_inbox_approval(session_key: str, choice: str, *, request_id: str,
+                                   reason: Optional[str] = None) -> int:
+    """A delayed inbox response cannot stand in for host review of a restricted text fallback."""
+    with _lock:
+        entry = _entry_for_request(session_key, request_id)
+        if entry is None or (entry.text_deny_only and choice != "deny"):
+            return 0
+        return resolve_gateway_approval(session_key, choice, request_id=request_id, reason=reason)
 
 
 def restrict_gateway_approval_card_to_deny(session_key: str, request_id: Optional[str], restricted: bool = True) -> None:

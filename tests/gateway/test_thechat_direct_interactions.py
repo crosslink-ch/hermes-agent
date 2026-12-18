@@ -85,9 +85,10 @@ async def test_direct_approval_resolves_exact_waiter_without_message_dispatch(
 
 
 @pytest.mark.asyncio
-async def test_direct_approval_cannot_jump_fifo_head(tmp_path, monkeypatch):
+@pytest.mark.parametrize("restricted", [False, True])
+async def test_direct_approval_cannot_jump_fifo_head(tmp_path, monkeypatch, restricted):
     from approval.gateway_wait import _ApprovalEntry
-    from approval.gate import _gateway_queues
+    from approval.gate import _gateway_queues, restrict_gateway_approval_text_to_deny
 
     monkeypatch.setenv("HERMES_HOME", str(tmp_path))
     adapter = _make_adapter()
@@ -102,6 +103,9 @@ async def test_direct_approval_cannot_jump_fifo_head(tmp_path, monkeypatch):
     await adapter.send_exec_approval(
         CONVERSATION_ID, "second", SESSION_KEY, request_id=second.request_id
     )
+    if restricted:
+        # A late direct callback is not a host review of a truncated text fallback.
+        restrict_gateway_approval_text_to_deny(SESSION_KEY, second.request_id)
     try:
         response = await adapter._handle_webhook(
             _signed_webhook_request(
