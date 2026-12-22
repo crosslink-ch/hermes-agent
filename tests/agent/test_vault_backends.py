@@ -176,7 +176,7 @@ def test_npm_installed_bw_uses_hermes_node_in_place(tmp_path, monkeypatch, seale
     """Only the writable Hermes node can successfully run the npm wrapper in this fixture."""
     store, writable, user, npm = (tmp_path / name for name in ("WindowsApps", "writable", "user", "npm"))
     for directory, name, script in (
-        (store, "node", "#!/bin/sh\necho 'Access is denied.' >&2\nexit 1\n"),
+        (store, "node", "#!/bin/sh\necho ran > \"$0.called\"\necho 'Access is denied.' >&2\nexit 1\n"),
         (writable, "node", "#!/bin/sh\nprintf SESSION-TOKEN-123\n"),
         (user, "node", "#!/bin/sh\nexit 2\n"),
         (npm, "bw", "#!/usr/bin/env node\n"),
@@ -199,8 +199,13 @@ def test_npm_installed_bw_uses_hermes_node_in_place(tmp_path, monkeypatch, seale
             backend.unlock("correct horse")
             assert backend.is_unlocked()
         else:
-            with pytest.raises(RuntimeError, match="Access is denied"):
+            with pytest.raises(RuntimeError) as failure:
                 backend.unlock("correct horse")
+            # Prove which executable failed without exposing a manager's stderr to the caller.
+            assert (store / "node.called").read_text().strip() == "ran"
+            assert str(failure.value) == "Bitwarden unlock failed; check the secure prompt or run `bw login` first"
+            assert not backend.is_unlocked()
+        assert (store / "node.called").exists() is not sealed
     finally:
         unlock_mod.lock()
 

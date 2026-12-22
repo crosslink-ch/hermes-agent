@@ -1,5 +1,7 @@
 """Native manager unlock must not undo a Lock acknowledged during the UI prompt."""
 import json
+
+import hermes_time
 import subprocess
 from unittest.mock import patch
 
@@ -107,17 +109,22 @@ def test_session_release_is_profile_scoped_even_when_session_ids_match(monkeypat
         unlock.lock_all_profiles()
 
 
-def test_expired_token_does_not_keep_previous_session_as_prompt_owner(monkeypatch):
+def test_idle_token_keeps_owner_separate_from_pending_prompt(monkeypatch):
+    now = hermes_time.deadline_clock()
     unlock.set_current_session_id("previous-session")
-    from tests.waiting import wait_until
-    monkeypatch.setattr(unlock, "_IDLE_TTL_S", 0.05)
-    unlock.store_session_token("bitwarden", "expired-token")
-    wait_until(lambda: not unlock.is_unlocked("bitwarden"), timeout=5, what="the previous session's token expires")
-    unlock.set_current_session_id("new-session")
     try:
+        assert unlock.store_session_token("bitwarden", "previous-token")
+        monkeypatch.setattr(hermes_time, "deadline_clock", lambda: now + 4 * 60 * 60)
+        assert unlock.get_session_token("bitwarden") == "previous-token"
+        unlock.set_current_session_id("new-session")
         with unlock.unlock_attempt("bitwarden"):
+            generation = unlock.begin_unlock("bitwarden")
             unlock.release_session("new-session")
             assert not unlock.unlock_attempt_is_current("bitwarden")
+            assert not unlock.store_session_token("bitwarden", "late-token", generation)
+            assert unlock.get_session_token("bitwarden") == "previous-token"
+        unlock.release_session("previous-session")
+        assert not unlock.is_unlocked("bitwarden")
     finally:
         unlock.set_current_session_id(None)
         unlock.lock("bitwarden")
