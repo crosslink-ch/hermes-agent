@@ -9,6 +9,8 @@ import sys
 from pathlib import Path
 
 from hermes_constants import get_hermes_home
+from persistence import PersistenceError
+from persistence_assembly import open_persistence_reader
 from hermes_cli.profiles import _get_default_hermes_home
 from plugins.memory.honcho.client import _first_parsed, _host_block, profile_host_key, resolve_active_host, resolve_config_path, HOST
 from plugins.memory.honcho.client import resolve_global_config_path, spawn_context_thread
@@ -1131,43 +1133,26 @@ def _seen_gateway_accounts(db_path: Path) -> list[dict]:
     """
     if not db_path.exists():
         return []
-    import sqlite3
-    from contextlib import closing
-    # profile_name marks which profile a multiplexing gateway routed the
-    # session to; older state.db files predate the column.
-    query = """SELECT source, user_id,
-                      MAX(COALESCE(display_name, '')),
-                      MAX(COALESCE(origin_json, '')),
-                      COUNT(*){profiles_col}
-                 FROM sessions
-                WHERE user_id IS NOT NULL AND user_id != ''
-                GROUP BY source, user_id
-                ORDER BY MAX(COALESCE(started_at, 0)) DESC"""
     try:
-        with closing(sqlite3.connect(f"file:{db_path}?mode=ro", uri=True)) as conn:
-            try:
-                rows = conn.execute(query.format(
-                    profiles_col=", GROUP_CONCAT(DISTINCT COALESCE(profile_name, 'default'))",
-                )).fetchall()
-            except sqlite3.OperationalError:
-                rows = [r + (None,) for r in conn.execute(query.format(profiles_col="")).fetchall()]
-    except sqlite3.Error as e:
-        print(f"  (state.db unreadable: {e}; the accounts list is unavailable)", file=sys.stderr)
+        with open_persistence_reader(db_path, patience_s=5.0) as reader:
+            rows = reader.routing.seen_accounts()
+    except (PersistenceError, OSError, ValueError):
+        print("  (state.db unreadable; the accounts list is unavailable)", file=sys.stderr)
         return []
 
     accounts = []
-    for source, user_id, display_name, origin_json, count, profiles in rows:
+    for row in rows:
         try:
-            origin = dict(json.loads(origin_json)) if origin_json else {}
+            origin = dict(json.loads(row.origin_json)) if row.origin_json else {}
         except (ValueError, TypeError):
             origin = {}
         accounts.append({
-            "platform": source or "?",
-            "user_id": str(user_id),
+            "platform": row.source or "?",
+            "user_id": str(row.user_id),
             "user_id_alt": str(origin.get("user_id_alt") or ""),
-            "label": origin.get("user_name") or display_name or "",
-            "sessions": count,
-            "profiles": sorted(profiles.split(",")) if profiles else [],
+            "label": origin.get("user_name") or row.display_name or "",
+            "sessions": row.sessions,
+            "profiles": list(row.profiles),
         })
     return accounts
 

@@ -16,6 +16,7 @@ from persistence.sqlite._state.errors import StateDbReplacedError
 from persistence import JsonValue, SessionId, SessionRowMissing
 from persistence.core.artifacts import SessionArtifacts
 from persistence.gateway.routing import (
+    SeenAccount,
     ORPHAN_ADOPTION_MAX_GAP_S, NeverActivePrune, NeverActiveSession, OrphanReport, RecoveredPeerSession,
     TopicAlreadyLinked, TopicBinding, normalize_topic_profile_name,
 )
@@ -476,6 +477,21 @@ class SQLiteRoutingRepository:
     def _recovered(row: sqlite3.Row) -> RecoveredPeerSession:
         data = _session_row_dict(row)
         return RecoveredPeerSession(session=session_record(data), has_messages=bool(data["_has_messages"]))
+
+    def seen_accounts(self) -> tuple[SeenAccount, ...]:
+        with translated():
+            with self._store.holder()._read_ctx() as conn:
+                # A reader never migrates an older home to add profile_name.
+                columns = {r[1] for r in conn.execute("PRAGMA table_info(sessions)")}
+                profiles = ("json_group_array(DISTINCT COALESCE(profile_name, 'default'))"
+                            if "profile_name" in columns else "'[]'")
+                rows = conn.execute(f"""SELECT source, user_id, MAX(COALESCE(display_name, '')),
+                                               MAX(COALESCE(origin_json, '')), COUNT(*), {profiles}
+                                          FROM sessions WHERE user_id IS NOT NULL AND user_id != ''
+                                      GROUP BY source, user_id
+                                      ORDER BY MAX(COALESCE(started_at, 0)) DESC, source, user_id""").fetchall()
+        return tuple(SeenAccount(source, uid, name, origin, count, tuple(sorted(json.loads(names))))
+                     for source, uid, name, origin, count, names in rows)
 
     def latest_session_for_peer(
         self, *, source: str, user_id: str | None = None, session_key: str | None = None,

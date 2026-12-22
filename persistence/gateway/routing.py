@@ -33,6 +33,7 @@ __all__ = [
     "OrphanReport",
     "RecoveredPeerSession",
     "RoutingRepository",
+    "SeenAccount",
     "TopicAlreadyLinked",
     "TopicBinding",
     "gateway_runtime",
@@ -92,6 +93,18 @@ class TopicBinding:
     managed_mode: str
     linked_at: float
     updated_at: float
+
+
+@dataclass(frozen=True, slots=True)
+class SeenAccount:
+    """One routing identity across the stored sessions of a single home."""
+
+    source: str
+    user_id: str
+    display_name: str
+    origin_json: str
+    sessions: int
+    profiles: tuple[str, ...]
 
 
 @dataclass(frozen=True, slots=True)
@@ -334,6 +347,14 @@ class RoutingRepository(Protocol):
 
     def routing_entry_for_session(self, session_id: str) -> Mapping[str, JsonValue] | None:
         """The parsed entry, in any routing scope, whose ``session_id`` is the given id, or ``None``; malformed or non-object entries are skipped and the first match wins."""
+        ...
+
+    def seen_accounts(self) -> tuple[SeenAccount, ...]:
+        """Group all nonempty user ids by source and id, newest session start first (then source, id).
+
+        Each session contributes its last recorded peer. Take the lexical maxima of display name and
+        origin independently, and sorted distinct profile names (null is default; no column means none).
+        """
         ...
 
     def latest_session_for_peer(

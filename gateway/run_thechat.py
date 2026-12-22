@@ -17,6 +17,22 @@ from gateway.session import SessionSource
 logger = logging.getLogger("gateway.run")
 
 
+def leftover_steer_event(runner: GatewayRunner, adapter, session_key, source, result, text, *, required=False):
+    """Move only the folds the model worker returned unread. Compare whole origin-stamped
+    inputs, not substrings of message bodies (a steer can quote an earlier steer)."""
+    if session_key and getattr(adapter, 'completes_folded_inputs', False) is True:
+        running = runner._session_state(session_key).turn.running_event()
+        parts = set(result.get('pending_steer_parts') or [text])
+        folds = running.absorbed_events if running is not None else []
+        moved = [event for event in folds if event._steer_input in parts]
+        if moved:
+            carry = runner._carry_over_event(session_key, source, text)
+            carry.absorbed_events.extend(moved)
+            folds[:] = [event for event in folds if event._steer_input not in parts]
+            return carry
+    return runner._carry_over_event(session_key, source, text) if required else None
+
+
 async def publish_typed_clarify_resolution(adapter, chat_id: str, resolution: dict[str, str]) -> None:
     """Retire TheChat's prompt when its answer came as text rather than a button tap."""
     if not resolution or not callable(getattr(type(adapter), "send_clarify_resolution", None)):

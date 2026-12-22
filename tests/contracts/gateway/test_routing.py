@@ -158,6 +158,22 @@ def test_record_peer_with_ancestors_stamps_the_compression_chain_only(backend, s
     assert store_a.sessions.get(SessionId("gr-absent")) is None
 
 
+def test_seen_accounts_group_by_source_and_user_with_profile_and_origin(backend, scope_a, scope_b):
+    _keyed(backend, scope_a, "a-1", "telegram:1", user_id="7", profile_name="z", display_name="Name",
+           origin={"user_id_alt": "alias"})
+    _keyed(backend, scope_a, "d-1", "discord:1", source="discord", user_id="7", profile_name="z")
+    _keyed(backend, scope_a, "a-2", "telegram:2", user_id="7", profile_name="a")
+    _keyed(backend, scope_a, "a-3", "telegram:3", user_id="7", profile_name="a")
+    _keyed(backend, scope_a, "empty", "telegram:empty", user_id="")
+    _keyed(backend, scope_a, "anonymous", "telegram:anonymous")
+    recent, older = backend.open(scope_a).routing.seen_accounts()
+    assert (recent.source, recent.user_id, recent.sessions, recent.profiles) == (SRC, "7", 3, ("a", "z"))
+    assert recent.display_name == "Name"
+    assert json.loads(recent.origin_json) == {"user_id_alt": "alias"}
+    assert (older.source, older.user_id, older.sessions, older.profiles) == ("discord", "7", 1, ("z",))
+    assert backend.open(scope_b).routing.seen_accounts() == ()
+
+
 def test_record_peer_is_scope_isolated(backend, scope_a, scope_b):
     store_a = backend.open(scope_a)
     store_b = backend.open(scope_b)

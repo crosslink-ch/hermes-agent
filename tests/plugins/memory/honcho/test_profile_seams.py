@@ -21,6 +21,30 @@ def _profile_home(path):
         reset_hermes_home_override(token)
 
 
+def test_peers_map_reads_legacy_home_without_migrating_it(tmp_path):
+    import sqlite3
+    from contextlib import closing
+    from plugins.memory.honcho.cli import _seen_gateway_accounts
+
+    path = tmp_path / "state.db"
+    assert _seen_gateway_accounts(path) == []
+    assert not path.exists()
+    with closing(sqlite3.connect(path)) as db:
+        db.execute("CREATE TABLE sessions (source TEXT, user_id TEXT, display_name TEXT, origin_json TEXT, started_at REAL)")
+        db.executemany("INSERT INTO sessions VALUES (?,?,?,?,?)", [
+            ("telegram", "alice", "Alice", None, 1),
+            ("telegram", "alice", None, json.dumps({"user_id_alt": "abc", "user_name": "A"}), 2),
+            ("signal", "bob", "Bob", "not-json", 3),
+        ])
+        db.commit()
+    original = path.read_bytes()
+    assert _seen_gateway_accounts(path) == [
+        {"platform": "signal", "user_id": "bob", "user_id_alt": "", "label": "Bob", "sessions": 1, "profiles": []},
+        {"platform": "telegram", "user_id": "alice", "user_id_alt": "abc", "label": "A", "sessions": 2, "profiles": []},
+    ]
+    assert path.read_bytes() == original
+
+
 def test_bundled_schema_loads_and_is_provider_owned():
     schema = get_provider_config_schema("honcho")
     assert schema is not None and schema.storage == STORAGE_PROVIDER

@@ -331,6 +331,8 @@ source_releases.OFFICIAL_REPOSITORY = 'NousResearch/hermes-agent'
     vi.stubEnv('PYTHONPATH', path.join(temporary, 'wrong-checkout'))
     vi.stubEnv('PYTHONHOME', path.join(temporary, 'wrong-python'))
     vi.stubEnv('HERMES_INSTALL_ROOT', origin)
+    const sdkRoot = '/Library/Developer/CommandLineTools/SDKs/MacOSX.sdk'
+    vi.stubEnv('SDKROOT', sdkRoot)
 
     const environment: NodeJS.ProcessEnv = {
       ...process.env,
@@ -457,6 +459,8 @@ source_releases.OFFICIAL_REPOSITORY = 'NousResearch/hermes-agent'
       expect(handoff?.options.env?.PYTHONPATH).toBe('')
       expect(handoff?.options.env?.PYTHONHOME).toBe('')
       expect(handoff?.options.env?.HERMES_RUNTIME_DIR).toBeUndefined()
+      expect(handoff?.options.env?.SDKROOT).toBe(process.platform === 'darwin' ? undefined : sdkRoot)
+      expect(process.env.SDKROOT).toBe(sdkRoot)
       deps.resolveUpdaterBinary = (): null => null
       expect(git(['rev-parse', 'HEAD'], root)).toBe(commits[3])
       git(['checkout', '--detach', sha], root)

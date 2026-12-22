@@ -24,6 +24,7 @@ from persistence import JsonValue, PermanentStoreError, SessionArtifacts, Sessio
 from persistence.authority.vocabulary import RETRY_HORIZON_S
 from persistence.conversation.sessions import RECOVERABLE_END_REASONS, SessionLineageKind, SessionRecord
 from persistence.gateway.routing import (
+    SeenAccount,
     END_REASON_SUPERSEDED_BY_REPAIR,
     ORPHAN_ADOPTION_MAX_GAP_S,
     PEER_RESET_END_REASONS,
@@ -335,6 +336,26 @@ class InMemoryRoutingRepository:
             boundary.ended_at is not None and boundary.end_reason in PEER_RESET_END_REASONS and boundary.ended_at > recency
             for boundary in boundaries
         )
+
+    def seen_accounts(self) -> tuple[SeenAccount, ...]:
+        groups: dict[tuple[str, str], list[dict[str, Any]]] = {}
+        for row in self._sessions().values():
+            if row.get("user_id"):
+                groups.setdefault((row["source"], row["user_id"]), []).append(row)
+
+        def order(key: tuple[str, str]) -> tuple[float, str, str]:
+            latest = max(_epoch(row["started_at"]) or 0 for row in groups[key])
+            return -latest, key[0], key[1]
+
+        result = []
+        for source, uid in sorted(groups, key=order):
+            rows = groups[source, uid]
+            result.append(SeenAccount(
+                source, uid, max(r.get("display_name") or "" for r in rows),
+                max(json.dumps(r["origin"]) if r.get("origin") is not None else "" for r in rows), len(rows),
+                tuple(sorted({r["profile_name"] if r.get("profile_name") is not None else "default" for r in rows})),
+            ))
+        return tuple(result)
 
     def latest_session_for_peer(
         self,
