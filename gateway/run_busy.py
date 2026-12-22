@@ -22,6 +22,7 @@ from approval.slash_confirm import approval_input_words  # catalog plugins impor
 from gateway.config import Platform
 from gateway.platforms.base import EphemeralReply
 from gateway.platforms.event import MessageEvent, MessageType
+from gateway.run_thechat import leftover_steer_event
 from gateway.session import SessionSource
 from gateway.session_identity import receiving_bridge_home
 from gateway.whatsapp_identity import canonical_whatsapp_identifier
@@ -182,21 +183,6 @@ class GatewayBusySessionMixin:
         return MessageEvent(text=text, source=pinned_source, channel_prompt=prompt, allow_gateway_control=False,
                             user_id=getattr(actor, "user_id", None), user_name=getattr(actor, "user_name", None))
 
-    def _leftover_steer_event(self: GatewayRunner, adapter, session_key, source, result, text, *, required=False):
-        """Move only the folds the model worker returned unread. Compare whole origin-stamped
-        inputs, not substrings of message bodies (a steer can quote an earlier steer)."""
-        if session_key and getattr(adapter, 'completes_folded_inputs', False) is True:
-            running = self._session_state(session_key).turn.running_event()
-            parts = set(result.get('pending_steer_parts') or [text])
-            folds = running.absorbed_events if running is not None else []
-            moved = [event for event in folds if event._steer_input in parts]
-            if moved:
-                carry = self._carry_over_event(session_key, source, text)
-                carry.absorbed_events.extend(moved)
-                folds[:] = [event for event in folds if event._steer_input not in parts]
-                return carry
-        return self._carry_over_event(session_key, source, text) if required else None
-
     def _requeue_event_at_front(self, session_key: str, event: MessageEvent, adapter: Any) -> None:
         """Restore *event* at the FIFO head without dropping a staged next turn.
 
@@ -261,7 +247,7 @@ class GatewayBusySessionMixin:
         if leftover_steer:
             if pending_event is not None:
                 self._session_state(session_key).conversation.queued_events.insert(0, pending_event)
-            pending_event = self._leftover_steer_event(adapter, session_key, source, result, leftover_steer, required=True)
+            pending_event = leftover_steer_event(self, adapter, session_key, source, result, leftover_steer, required=True)
         adapter._pending_messages[session_key] = pending_event
         logger.info("Deferring queued follow-up for session %s until after its compression-exhausted reset", session_key)
         return True
@@ -364,7 +350,7 @@ class GatewayBusySessionMixin:
         the next user turn when nothing else is pending, otherwise ahead of / behind it in the FIFO."""
         leftover_steer = (result.get("pending_steer") or "").strip() if result else None
         if leftover_steer:
-            carry = functools.partial(self._leftover_steer_event, adapter, session_key, source, result, leftover_steer)
+            carry = functools.partial(leftover_steer_event, self, adapter, session_key, source, result, leftover_steer)
             if not pending and not pending_event:
                 pending_event = carry()
                 pending = leftover_steer

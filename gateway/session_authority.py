@@ -1,3 +1,4 @@
+# health: allow FILE_LINES -- weak native admission event references connect queued adapter lifecycles to replay
 """Gateway-owned live sessions and canonical durable FIFO scheduling.
 
 Only the runtime bootstrap holding profile ownership may initialize this service.

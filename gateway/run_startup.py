@@ -1,3 +1,4 @@
+# health: allow FILE_LINES -- TheChat startup replay marker and allowlist plus HTTP route manifest publication and watcher
 """Startup sequence, resume/restore and handoff methods for GatewayRunner.
 
 Split out of ``gateway/run.py``; bound onto ``GatewayRunner`` via the MRO.
